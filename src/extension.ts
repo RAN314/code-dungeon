@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { PATH_TOKEN, projectName } from './game/dungeon';
 import { emptyState, noteProject, reduce } from './game/engine';
-import { HOOK_MARKER, claudeEvents, mergeHookFile, type HooksFile } from './game/hooksConfig';
+import { HOOK_MARKER, claudeEvents, hasOurHooks, mergeHookFile, removeOurHooks, type HooksFile } from './game/hooksConfig';
 import { newOwnCommits, parseReflog } from './game/gitlog';
 import { dedupeKey, mapHookRecord, type HookRecord } from './game/mappers';
 import type { ClassId, GameEvent, GameState, Lang, RaceId } from './game/types';
@@ -37,6 +37,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(status);
   context.subscriptions.push(vscode.window.registerWebviewViewProvider('codeDungeon.sidebar', { resolveWebviewView }));
   context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.installClaudeHooks', installClaude));
+  context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.installClaudeHooksUser', installClaudeUser));
   context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.simulate', simulate));
   context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.reset', reset));
   context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.recreate', () => ingest({ kind: 'recreate' })));
@@ -179,10 +180,24 @@ function pollEvents(): void {
   }
 }
 
+function userSettingsPath(): string {
+  return path.join(os.homedir(), '.claude', 'settings.json');
+}
+
+function writeJson(file: string, value: HooksFile): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
 async function installClaude(): Promise<void> {
   const folder = workspacePath();
   if (!folder) {
     void vscode.window.showWarningMessage('先打开一个文件夹，再安装 Claude Code 钩子。');
+    return;
+  }
+  // 用户级已经装了，项目里再装一份会让每个事件触发两次
+  if (hasOurHooks(readJson(userSettingsPath()))) {
+    void vscode.window.showInformationMessage('钩子已装在用户级 ~/.claude/settings.json，所有项目都会记录，不需要再装到项目里。');
     return;
   }
   const script = copyHook();
@@ -193,18 +208,35 @@ async function installClaude(): Promise<void> {
   void vscode.window.showInformationMessage('已写入 .claude/settings.json。钩子为 async，退出码 0，标准输出为空，不会把内容送回模型。');
 }
 
+// 装到用户级：任何目录启动的 Claude 会话都会记录。顺手去掉当前项目里的那份，避免同一事件记两次。
+async function installClaudeUser(): Promise<void> {
+  const script = copyHook();
+  writeJson(userSettingsPath(), mergeHookFile(readJson(userSettingsPath()), claudeEvents(script)));
+  const removed: string[] = [];
+  const folder = workspacePath();
+  if (folder) {
+    const projectPath = path.join(folder, '.claude', 'settings.json');
+    const project = readJson(projectPath);
+    if (hasOurHooks(project)) {
+      writeJson(projectPath, removeOurHooks(project));
+      removed.push(projectPath);
+    }
+  }
+  const note = removed.length ? `，并去掉了 ${removed.join('、')} 里的那份` : '';
+  void vscode.window.showInformationMessage(`已写入 ~/.claude/settings.json${note}。已经开着的 Claude 会话要重开才会用上。`);
+}
+
+// 启动时刷新已装的钩子配置。用户级装了的话，项目里那份删掉，免得同一事件记两次。
 function refreshInstalledHooks(): void {
   const script = copyHook();
-  const files = [path.join(os.homedir(), '.claude', 'settings.json')];
+  const userLevel = hasOurHooks(readJson(userSettingsPath()));
+  if (userLevel) writeJson(userSettingsPath(), mergeHookFile(readJson(userSettingsPath()), claudeEvents(script)));
   const folder = workspacePath();
-  if (folder) files.push(path.join(folder, '.claude', 'settings.json'));
-  for (const file of files) {
-    if (!fs.existsSync(file)) continue;
-    const current = fs.readFileSync(file, 'utf8');
-    if (!current.includes(HOOK_MARKER)) continue;
-    const next = mergeHookFile(readJson(file), claudeEvents(script));
-    fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`);
-  }
+  if (!folder) return;
+  const projectPath = path.join(folder, '.claude', 'settings.json');
+  if (!fs.existsSync(projectPath) || !fs.readFileSync(projectPath, 'utf8').includes(HOOK_MARKER)) return;
+  const project = readJson(projectPath);
+  writeJson(projectPath, userLevel ? removeOurHooks(project) : mergeHookFile(project, claudeEvents(script)));
 }
 
 function copyHook(): string {

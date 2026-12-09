@@ -5,7 +5,7 @@ import { commandWrites, moduleFromCommand, moduleFromPath, projectName } from '.
 import { abilityMod, proficiencyBonus } from '../src/game/dice';
 import { STALE_MS, emptyState, promptInspiration, reduce, statusLabel } from '../src/game/engine';
 import { buildHero, computeMaxHp, grantXp } from '../src/game/hero';
-import { claudeEvents, mergeHookFile } from '../src/game/hooksConfig';
+import { claudeEvents, hasOurHooks, mergeHookFile, removeOurHooks } from '../src/game/hooksConfig';
 import { mapHookRecord, toolCategory } from '../src/game/mappers';
 import type { GameEvent } from '../src/game/types';
 
@@ -302,4 +302,14 @@ test('hook records keep length and drop the prompt', () => {
   const merged = mergeHookFile(mergeHookFile({}, events), events);
   const stopHooks = (merged.hooks?.Stop ?? []).flatMap((group) => group.hooks);
   assert.equal(stopHooks.length, 1);
+});
+
+test('removing our hooks keeps other hooks and settings intact', () => {
+  const foreign = { type: 'command', command: 'echo other' };
+  const settings = mergeHookFile({ model: 'x', hooks: { Stop: [{ hooks: [foreign] }] } }, claudeEvents('/tmp/hook.js'));
+  assert.equal(hasOurHooks(settings), true);
+  const cleaned = removeOurHooks(settings);
+  assert.equal(hasOurHooks(cleaned), false);
+  assert.deepEqual(cleaned, { model: 'x', hooks: { Stop: [{ hooks: [foreign] }] } });
+  assert.deepEqual(removeOurHooks(mergeHookFile({}, claudeEvents('/tmp/hook.js'))), {});
 });

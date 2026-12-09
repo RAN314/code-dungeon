@@ -27,6 +27,7 @@
     "onStartupFinished",
     "onView:codeDungeon.sidebar",
     "onCommand:codeDungeon.installClaudeHooks",
+    "onCommand:codeDungeon.installClaudeHooksUser",
     "onCommand:codeDungeon.simulate",
     "onCommand:codeDungeon.reset",
     "onCommand:codeDungeon.recreate"
@@ -54,7 +55,11 @@
     "commands": [
       {
         "command": "codeDungeon.installClaudeHooks",
-        "title": "Code Dungeon: 安装 Claude Code 钩子"
+        "title": "Code Dungeon: 安装 Claude Code 钩子（当前项目）"
+      },
+      {
+        "command": "codeDungeon.installClaudeHooksUser",
+        "title": "Code Dungeon: 安装 Claude Code 钩子（用户级，所有项目）"
       },
       {
         "command": "codeDungeon.simulate",

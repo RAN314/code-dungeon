@@ -38,7 +38,12 @@ npm run preview
 - 日志：按委托分组，每个委托一行小结；有事件的最近一个委托默认展开
 - 属性（默认折叠）。「重选角色」要点两次才生效
 
-只有命令、没有文件路径的委托，用工作区文件夹名当作地点。PostToolUse 的匹配是 `.*`，Read、Edit、Write、Bash 都会记。扩展启动时会刷新 `~/.code-dungeon/hook.js`，并改写项目或用户目录里已经装过的 `.claude/settings.json`。钩子装在别的文件里时，再运行一次「安装 Claude Code 钩子」。
+只有命令、没有文件路径的委托，用工作区文件夹名当作地点。PostToolUse 的匹配是 `.*`，Read、Edit、Write、Bash 都会记。钩子有两种装法：
+
+- **用户级**（推荐）：命令 **Code Dungeon: 安装 Claude Code 钩子（用户级，所有项目）**，写进 `~/.claude/settings.json`，任何目录启动的 Claude 会话都会记录。同时会去掉当前项目里的那份，避免同一事件触发两次。
+- **当前项目**：命令 **Code Dungeon: 安装 Claude Code 钩子（当前项目）**，写进项目的 `.claude/settings.json`。用户级已经装了的话不会再装。注意这个文件如果没被 `.gitignore` 忽略，可能会被提交进项目仓库。
+
+扩展启动时会刷新 `~/.code-dungeon/hook.js` 和已经装过的配置；用户级装了的话，当前项目里残留的那份会被删掉。已经开着的 Claude 会话要重开才会用上新配置。侧栏只显示 `cwd` 和当前 VS Code 打开的文件夹相关的会话。
 
 ## 角色
 
@@ -102,7 +107,7 @@ npm run preview
 
 ## 没有 Claude Code 时
 
-扩展运行后，命令面板执行 **Code Dungeon: 安装 Claude Code 钩子**，或先看一轮模拟：
+扩展运行后，命令面板执行 **Code Dungeon: 安装 Claude Code 钩子（用户级，所有项目）**，或先看一轮模拟：
 
 **Code Dungeon: 模拟一轮冒险事件**
 

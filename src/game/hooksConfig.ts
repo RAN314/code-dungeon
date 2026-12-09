@@ -54,6 +54,24 @@ export function mergeHookFile(settings: HooksFile, events: { name: string; match
   return next;
 }
 
+// 去掉 Code Dungeon 自己的钩子，别人的钩子原样保留；空掉的分组和事件一并删除
+export function removeOurHooks(settings: HooksFile): HooksFile {
+  const hooks: Record<string, MatcherGroup[]> = {};
+  for (const [name, groups] of Object.entries(settings.hooks ?? {})) {
+    const kept = groups
+      .map((group) => ({ ...group, hooks: (group.hooks ?? []).filter((handler) => !isOurHandler(handler)) }))
+      .filter((group) => group.hooks.length > 0);
+    if (kept.length) hooks[name] = kept;
+  }
+  const next: HooksFile = { ...settings, hooks };
+  if (!Object.keys(hooks).length) delete next.hooks;
+  return next;
+}
+
+export function hasOurHooks(settings: HooksFile): boolean {
+  return Object.values(settings.hooks ?? {}).some((groups) => groups.some((group) => (group.hooks ?? []).some(isOurHandler)));
+}
+
 export function claudeEvents(scriptPath: string): { name: string; matcher?: string; handler: HookHandler }[] {
   const handler = claudeHandler(scriptPath);
   return [
