@@ -1,0 +1,416 @@
+import { CLASSES, className } from './classes';
+import { moduleFromPath, projectName } from './dungeon';
+import { clip, die, fmtMod, proficiencyBonus } from './dice';
+import { ELITE_AFTER, SIZE_XP, foeName, questSize, sizeName } from './foes';
+import { armorClass, buildHero, grantXp } from './hero';
+import { pushLog } from './log';
+import { raceName } from './races';
+import type { CmdKind, GameEvent, GameState, Lang, Quest, QuestGrade, Rng, Status } from './types';
+
+export const CHARS_PER_INSPIRATION = 36;
+// 怪物出现时花这么多灵感挡下它的第一击
+export const INSPIRATION_FOR_SHIELD = 2;
+// 一次改动超过这么多行算重击
+export const CRIT_LINES = 80;
+// 会话被强行关掉时收不到 Stop：超过这么久没动静的委托直接结算，等待状态直接清掉
+export const STALE_MS = 30 * 60 * 1000;
+// 这些类型的命令失败不刷怪：grep 没搜到之类的「失败」不是真问题
+const QUIET_KINDS: CmdKind[] = ['other'];
+
+export function emptyState(lang: Lang = 'zh'): GameState {
+  return { v: 1, lang, hero: null, log: [], logSeq: 0, waiting: {}, quests: {}, area: '', project: '', lastQuest: null, foes: [] };
+}
+
+export function noteProject(state: GameState, name?: string): void {
+  const project = (name || '').trim();
+  if (!project || project === '.') return;
+  state.project = project;
+  if (state.hero && !(state.hero.visited ?? []).some((room) => room && room !== '.')) rememberModule(state, project);
+}
+
+export function heroStatus(state: GameState): Status {
+  if (Object.keys(state.waiting).length) return 'waiting';
+  if (Object.keys(state.quests).length) return 'adventuring';
+  return 'resting';
+}
+
+export function statusLabel(state: GameState): string {
+  const status = heroStatus(state);
+  if (state.lang === 'en') {
+    if (status === 'waiting') return 'waiting for you';
+    if (status === 'adventuring') return 'on a quest';
+    return 'resting';
+  }
+  if (status === 'waiting') return '等你回话';
+  if (status === 'adventuring') return '委托进行中';
+  return '休息中';
+}
+
+export function reduce(state: GameState, event: GameEvent, rng: Rng = Math.random): GameState {
+  const next: GameState = structuredClone(state);
+  apply(next, event, rng);
+  return next;
+}
+
+export function promptInspiration(length: number): number {
+  if (length < 8) return 0;
+  if (length < 40) return 1;
+  if (length < 120) return 2;
+  return 3;
+}
+
+// 没有 sessionId 的事件（模拟脚本、旧钩子）都算同一个会话
+function sessionOf(event: GameEvent): string {
+  return 'sessionId' in event && event.sessionId ? event.sessionId : 'default';
+}
+
+function apply(state: GameState, event: GameEvent, rng: Rng): void {
+  const zh = state.lang === 'zh';
+  pruneStale(state, rng);
+  switch (event.kind) {
+    case 'lang':
+      state.lang = event.lang;
+      return;
+    case 'create':
+      state.hero = buildHero(event);
+      state.quests = {};
+      state.waiting = {};
+      state.area = '';
+      state.lastQuest = null;
+      state.foes = [];
+      pushLog(
+        state,
+        'meta',
+        zh
+          ? `建卡 · ${raceName(state.hero.raceId, 'zh')} ${className(state.hero.classId, 'zh')} · HP ${state.hero.hp}/${state.hero.maxHp} · AC ${armorClass(state.hero)}`
+          : `create · ${raceName(state.hero.raceId, 'en')} ${className(state.hero.classId, 'en')} · HP ${state.hero.hp}/${state.hero.maxHp} · AC ${armorClass(state.hero)}`,
+      );
+      return;
+    case 'recreate':
+      state.hero = null;
+      state.quests = {};
+      state.waiting = {};
+      state.area = '';
+      state.lastQuest = null;
+      state.foes = [];
+      pushLog(state, 'meta', zh ? '角色已清除' : 'character cleared');
+      return;
+    case 'typing':
+      onTyping(state, event.chars);
+      return;
+    case 'prompt':
+      onPrompt(state, sessionOf(event), event.source, event.length, rng);
+      return;
+    case 'tool':
+      onTool(state, sessionOf(event), event, rng);
+      return;
+    case 'permission':
+      onPermission(state, sessionOf(event), event.toolName);
+      return;
+    case 'ally': {
+      const quest = state.quests[sessionOf(event)];
+      if (!state.hero || !quest) return;
+      quest.allies += 1;
+      quest.lastTs = Date.now();
+      pushLog(state, 'meta', zh ? '同伴归来 · 子代理完成' : 'an ally returns · subagent done');
+      return;
+    }
+    case 'stop':
+      delete state.waiting[sessionOf(event)];
+      finishQuest(state, sessionOf(event), rng);
+      return;
+    case 'session-start':
+      if (state.hero) pushLog(state, 'meta', `${label(event.source)} SessionStart`);
+      return;
+    case 'session-end':
+      delete state.waiting[sessionOf(event)];
+      finishQuest(state, sessionOf(event), rng);
+      if (state.hero) pushLog(state, 'meta', `${label(event.source)} SessionEnd`);
+      return;
+    case 'commit':
+      onCommit(state, event.hash, event.message);
+      return;
+    default:
+      return;
+  }
+}
+
+function onTyping(state: GameState, chars: number): void {
+  const hero = state.hero;
+  if (!hero || chars <= 0 || Object.keys(state.quests).length) return;
+  hero.typingBank += Math.min(200, chars);
+  while (hero.typingBank >= CHARS_PER_INSPIRATION && hero.inspiration < 12) {
+    hero.typingBank -= CHARS_PER_INSPIRATION;
+    hero.inspiration += 1;
+  }
+}
+
+function onPrompt(state: GameState, session: string, source: string, length: number, rng: Rng): void {
+  if (!state.hero) return;
+  // 同一个会话没等到 Stop 就发了新提示：先把上一个委托结掉
+  finishQuest(state, session, rng);
+  const gained = promptInspiration(length);
+  state.hero.inspiration = Math.min(12, state.hero.inspiration + gained);
+  state.quests[session] = newQuest(source, Math.max(0, length), gained);
+}
+
+function newQuest(source: string, promptLength: number, promptInspiration: number): Quest {
+  const now = Date.now();
+  return {
+    source,
+    size: questSize(promptLength),
+    promptLength,
+    promptInspiration,
+    area: '',
+    startTs: now,
+    lastTs: now,
+    scouts: 0,
+    strikes: 0,
+    lines: 0,
+    commands: 0,
+    fails: 0,
+    slain: 0,
+    allies: 0,
+    npc: 0,
+    waited: false,
+    hpLost: 0,
+    xp: 0,
+  };
+}
+
+function pruneStale(state: GameState, rng: Rng): void {
+  const cutoff = Date.now() - STALE_MS;
+  for (const [session, quest] of Object.entries(state.quests)) {
+    if (quest.lastTs < cutoff) finishQuest(state, session, rng);
+  }
+  for (const [session, since] of Object.entries(state.waiting)) {
+    if (since < cutoff) delete state.waiting[session];
+  }
+}
+
+type ToolEvent = Extract<GameEvent, { kind: 'tool' }>;
+
+function onTool(state: GameState, session: string, event: ToolEvent, rng: Rng): void {
+  if (!state.hero) return;
+  if (!state.quests[session]) state.quests[session] = newQuest(event.source, 0, 0);
+  const quest = state.quests[session];
+  quest.lastTs = Date.now();
+  const room = event.module && event.module !== '.' ? event.module : '';
+  if (event.project) state.project = event.project;
+  if (room) rememberModule(state, room);
+  else if (event.project) rememberModule(state, event.project);
+  if (!quest.area && (room || event.project)) quest.area = room || event.project || '';
+  // 这个会话又动了，说明批准过了
+  if (state.waiting[session]) {
+    delete state.waiting[session];
+    quest.waited = true;
+  }
+  if (event.category === 'read') quest.scouts += 1;
+  if (event.category === 'edit' || event.writes) strike(state, quest, event.lines ?? 1);
+  if (event.category === 'bash') {
+    quest.commands += 1;
+    const kind = event.cmdKind ?? 'other';
+    if (event.failed) commandFailed(state, quest, kind, event.exitCode, rng);
+    else commandPassed(state, quest, kind);
+  }
+}
+
+// 出招：改动行数决定这一下有多重，大改动是重击
+function strike(state: GameState, quest: Quest, lines: number): void {
+  const count = Math.max(1, lines);
+  quest.strikes += 1;
+  quest.lines += count;
+  if (count >= CRIT_LINES) {
+    const where = quest.area ? ` · ${quest.area}` : '';
+    pushLog(state, 'combat', state.lang === 'zh' ? `重击 · 一次改了 ${count} 行${where}` : `critical strike · ${count} lines at once${where}`);
+  }
+}
+
+function foeKey(state: GameState, kind: CmdKind): string {
+  return `${kind}@${state.project || '-'}`;
+}
+
+// 命令失败：同类命令第一次失败刷出怪物，之后每次失败都是它的反击
+function commandFailed(state: GameState, quest: Quest, kind: CmdKind, exitCode: number | undefined, rng: Rng): void {
+  if (QUIET_KINDS.includes(kind)) return;
+  const hero = state.hero!;
+  const zh = state.lang === 'zh';
+  quest.fails += 1;
+  const key = foeKey(state, kind);
+  let foe = state.foes.find((item) => item.key === key);
+  const exit = exitCode !== undefined ? ` · exit ${exitCode}` : '';
+  if (!foe) {
+    foe = { key, kind, project: state.project, area: quest.area, fails: 1, elite: false, since: Date.now() };
+    state.foes.push(foe);
+    // 灵感够的话挡下第一击
+    if (hero.inspiration >= INSPIRATION_FOR_SHIELD) {
+      hero.inspiration -= INSPIRATION_FOR_SHIELD;
+      pushLog(state, 'combat', zh ? `出现 ${foeName(kind, false, 'zh')}${foe.area ? ` · ${foe.area}` : ''}${exit} · 灵感 -${INSPIRATION_FOR_SHIELD} 挡下` : `${foeName(kind, false, 'en')} appears${exit} · inspiration -${INSPIRATION_FOR_SHIELD} blocks`);
+      return;
+    }
+    const taken = takeHit(state, quest, die(rng, 4), foeName(kind, false, state.lang));
+    pushLog(state, 'combat', zh ? `出现 ${foeName(kind, false, 'zh')}${foe.area ? ` · ${foe.area}` : ''}${exit} · 受伤 ${taken}` : `${foeName(kind, false, 'en')} appears${exit} · hurt ${taken}`);
+    return;
+  }
+  foe.fails += 1;
+  if (!foe.elite && foe.fails >= ELITE_AFTER) {
+    foe.elite = true;
+    pushLog(state, 'combat', zh ? `${foeName(kind, false, 'zh')}升格为精英 · 已失败 ${foe.fails} 次` : `${foeName(kind, false, 'en')} turns elite · ${foe.fails} failures`);
+  }
+  takeHit(state, quest, die(rng, 4) + (foe.elite ? 2 : 0), foeName(kind, foe.elite, state.lang));
+}
+
+// 同类命令再次成功：击败那只怪，失败越多次经验越多
+function commandPassed(state: GameState, quest: Quest, kind: CmdKind): void {
+  const key = foeKey(state, kind);
+  const index = state.foes.findIndex((item) => item.key === key);
+  if (index < 0) return;
+  const foe = state.foes[index];
+  state.foes.splice(index, 1);
+  quest.slain += 1;
+  const xp = 15 * foe.fails + (foe.elite ? 20 : 0);
+  const zh = state.lang === 'zh';
+  pushLog(
+    state,
+    'combat',
+    zh ? `击败 ${foeName(kind, foe.elite, 'zh')} · 失败 ${foe.fails} 次后修好 · 经验 +${xp}` : `defeated ${foeName(kind, foe.elite, 'en')} · fixed after ${foe.fails} failures · XP +${xp}`,
+  );
+  giveXp(state, xp, quest);
+}
+
+function takeHit(state: GameState, quest: Quest, amount: number, by: string): number {
+  const hero = state.hero!;
+  const zh = state.lang === 'zh';
+  let damage = Math.max(1, amount);
+  if (hero.raceId === 'tiefling') damage = Math.max(1, damage - 1);
+  hero.hp -= damage;
+  quest.hpLost += damage;
+  if (hero.hp > 0) return damage;
+  if (hero.raceId === 'halfOrc' && hero.relentlessReady) {
+    hero.hp = 1;
+    hero.relentlessReady = false;
+    pushLog(state, 'combat', zh ? `不屈勇毅 · 撑住了 · HP 1/${hero.maxHp}` : `relentless endurance · HP 1/${hero.maxHp}`);
+    return damage;
+  }
+  hero.hp = Math.max(1, Math.floor(hero.maxHp / 2));
+  pushLog(state, 'combat', zh ? `倒下 · 被${by}击倒 · 爬起来时 HP ${hero.hp}/${hero.maxHp}` : `fell to ${by} · back up at HP ${hero.hp}/${hero.maxHp}`);
+  return damage;
+}
+
+function onPermission(state: GameState, session: string, toolName?: string): void {
+  if (!state.hero) return;
+  state.waiting[session] = Date.now();
+  const quest = state.quests[session];
+  if (quest) {
+    quest.waited = true;
+    quest.npc += 1;
+    quest.lastTs = Date.now();
+  }
+  const zh = state.lang === 'zh';
+  const ask = toolName === 'AskUserQuestion';
+  pushLog(state, 'meta', ask ? (zh ? 'NPC 在等你回话' : 'an NPC awaits your answer') : zh ? '守卫请你批准通行' : 'a guard asks for your leave');
+}
+
+// 委托结束：按真实数据评定，写一条小结，喘口气回一点血。没打倒的怪留着。
+function finishQuest(state: GameState, session: string, _rng: Rng): void {
+  const hero = state.hero;
+  const quest = state.quests[session];
+  delete state.quests[session];
+  if (!hero || !quest || quest.scouts + quest.strikes + quest.commands === 0) return;
+  const zh = state.lang === 'zh';
+  const left = state.foes.filter((foe) => foe.since >= quest.startTs || foe.area === quest.area).length;
+  const grade: QuestGrade = left > 0 && quest.fails > 0 ? 'unfinished' : quest.fails > 0 ? 'hard' : 'smooth';
+  const strikeXp = Math.min(30, quest.strikes * 2 + Math.floor(quest.lines / 20));
+  giveXp(state, SIZE_XP[quest.size] + strikeXp, quest);
+  const before = hero.hp;
+  hero.hp = Math.min(hero.maxHp, hero.hp + Math.max(1, Math.floor(CLASSES[hero.classId].hitDie / 2)));
+  const minutes = Math.max(1, Math.round((quest.lastTs - quest.startTs) / 60000));
+  const bits = [zh ? '委托' : 'quest', sizeName(quest.size, state.lang), gradeName(grade, state.lang)];
+  if (quest.area) bits.push(quest.area);
+  if (quest.scouts) bits.push(`${zh ? '侦察' : 'scout'} ${quest.scouts}`);
+  if (quest.strikes) bits.push(`${zh ? '出招' : 'strike'} ${quest.strikes}`, `${quest.lines} ${zh ? '行' : 'lines'}`);
+  if (quest.commands) bits.push(`${zh ? '命令' : 'cmd'} ${quest.commands}`);
+  if (quest.fails) bits.push(`${zh ? '失败' : 'fail'} ${quest.fails}`);
+  bits.push(`${minutes} ${zh ? '分钟' : 'min'}`);
+  if (hero.hp > before) bits.push(`${zh ? '喘息' : 'breather'} +${hero.hp - before}`);
+  bits.push(zh ? `经验 +${quest.xp}` : `XP +${quest.xp}`);
+  pushLog(state, 'meta', bits.join(' · '));
+  state.lastQuest = {
+    size: quest.size,
+    area: quest.area,
+    grade,
+    scouts: quest.scouts,
+    strikes: quest.strikes,
+    lines: quest.lines,
+    commands: quest.commands,
+    fails: quest.fails,
+    slain: quest.slain,
+    allies: quest.allies,
+    npc: quest.npc,
+    minutes,
+    hpLost: quest.hpLost,
+    xp: quest.xp,
+  };
+}
+
+export function gradeName(grade: QuestGrade, lang: Lang): string {
+  const names: Record<QuestGrade, [string, string]> = {
+    smooth: ['顺利', 'smooth'],
+    hard: ['苦战', 'hard-won'],
+    unfinished: ['未完成', 'unfinished'],
+  };
+  return lang === 'zh' ? names[grade][0] : names[grade][1];
+}
+
+function rememberModule(state: GameState, moduleName: string): void {
+  const hero = state.hero;
+  if (!hero || !moduleName || moduleName === '.') return;
+  if (!Array.isArray(hero.visited)) hero.visited = [];
+  if (!hero.visited.includes(moduleName)) hero.visited.push(moduleName);
+  if (hero.visited.length > 48) hero.visited.splice(0, hero.visited.length - 48);
+  state.area = moduleName;
+}
+
+function giveXp(state: GameState, amount: number, quest?: Quest): void {
+  const hero = state.hero;
+  if (!hero || amount <= 0) return;
+  if (quest) quest.xp += amount;
+  const levels = grantXp(hero, amount);
+  for (const level of levels) {
+    const ability = CLASSES[hero.classId].primary;
+    const bumped = level === 4 || level === 8 || level === 12 || level === 16 || level === 19;
+    pushLog(
+      state,
+      'meta',
+      state.lang === 'zh'
+        ? `升级 ${level} · HP上限 ${hero.maxHp} · 熟练 ${fmtMod(proficiencyBonus(level))}${bumped ? ` · ${abilityLabel(ability)} +1` : ''}`
+        : `level ${level} · max HP ${hero.maxHp} · prof ${fmtMod(proficiencyBonus(level))}${bumped ? ` · ${ability} +1` : ''}`,
+    );
+  }
+}
+
+// Git 提交：回城交付，领经验并在城里睡一觉回满血
+function onCommit(state: GameState, hash: string, message: string): void {
+  const hero = state.hero;
+  if (!hero) return;
+  const xp = 25 + 5 * hero.level;
+  const zh = state.lang === 'zh';
+  hero.hp = hero.maxHp;
+  pushLog(
+    state,
+    'meta',
+    zh ? `回城交付 ${hash.slice(0, 7)} · ${clip(message, 42)} · HP 回满 · 经验 +${xp}` : `delivered ${hash.slice(0, 7)} · ${clip(message, 42)} · full HP · XP +${xp}`,
+  );
+  giveXp(state, xp);
+}
+
+function label(source: string): string {
+  return source === 'codex' ? 'Codex' : source === 'claude' ? 'Claude' : source;
+}
+
+function abilityLabel(ability: string): string {
+  const zh: Record<string, string> = { str: '力量', dex: '敏捷', con: '体质', int: '智力', wis: '感知', cha: '魅力' };
+  return zh[ability] ?? ability;
+}
+
+export { moduleFromPath, projectName };

@@ -1,0 +1,714 @@
+/* 颜色全部取自 VS Code 主题变量，深色浅色主题下都能自然融入。 */
+:root {
+  --fg: var(--vscode-foreground, #cccccc);
+  --dim: var(--vscode-descriptionForeground, #9d9d9d);
+  --line: var(--vscode-widget-border, rgba(128, 128, 128, 0.22));
+  --surface: color-mix(in srgb, var(--fg) 5%, transparent);
+  --surface-strong: color-mix(in srgb, var(--fg) 9%, transparent);
+  --accent: var(--vscode-focusBorder, #0078d4);
+  --ok: var(--vscode-charts-green, #89d185);
+  --bad: var(--vscode-charts-red, #f14c4c);
+  --warn: var(--vscode-charts-yellow, #cca700);
+  --gold: var(--vscode-charts-orange, #d18616);
+  --xp: var(--vscode-charts-blue, #3794ff);
+  --mono: var(--vscode-editor-font-family, ui-monospace, monospace);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+}
+
+body {
+  color: var(--fg);
+  font-family: var(--vscode-font-family, system-ui, sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+  line-height: 1.45;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 14px 16px;
+  container-type: inline-size;
+}
+
+/* ---------- 顶栏 ---------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brand {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--dim);
+}
+
+.link {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--vscode-textLink-foreground, var(--accent));
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.link.danger {
+  color: var(--bad);
+}
+
+/* ---------- 英雄头部 ---------- */
+
+.hero-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.avatar {
+  flex: 0 0 auto;
+  width: 60px;
+  height: 60px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.sprite {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.hero-id {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hero-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hero-name .name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-name .level {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--gold);
+}
+
+.hero-sub {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.meter {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.meter-label {
+  color: var(--dim);
+}
+
+.meter-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-strong);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+
+.meter.hp.high .meter-fill {
+  background: var(--ok);
+}
+
+.meter.hp.mid .meter-fill {
+  background: var(--warn);
+}
+
+.meter.hp.low .meter-fill {
+  background: var(--bad);
+}
+
+.meter.xp .meter-fill {
+  background: var(--xp);
+}
+
+.meter-num {
+  min-width: 4.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 当前状态 ---------- */
+
+.now {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--surface);
+  border-left: 3px solid var(--line);
+}
+
+.now.adventuring {
+  border-left-color: var(--accent);
+}
+
+.now.waiting {
+  border-left-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+
+.now-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.now.resting .now-title {
+  color: var(--dim);
+}
+
+.now.waiting .now-icon {
+  color: var(--warn);
+}
+
+.now.adventuring .now-icon {
+  color: var(--accent);
+}
+
+.pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.now-where {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.now-insp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: help;
+}
+
+.now-insp .star {
+  color: var(--gold);
+}
+
+.tag {
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 15%, transparent);
+}
+
+/* ---------- 区块 ---------- */
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.xp-total {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--xp);
+}
+
+.rooms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.room {
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+  background: var(--surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room.here {
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.room.fold {
+  font-style: italic;
+}
+
+/* ---------- 日志 ---------- */
+
+.turn,
+.single {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+
+.single {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.single .entry {
+  flex: 1;
+  min-width: 0;
+}
+
+.time {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+  flex: 0 0 auto;
+}
+
+.turn-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.turn-area {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turn-counts {
+  font-size: 10px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.xp {
+  min-width: 2.6em;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--xp);
+  font-variant-numeric: tabular-nums;
+}
+
+.entry {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.turn .entry {
+  padding-left: 4px;
+}
+
+.entry .icon {
+  text-align: center;
+  color: var(--dim);
+}
+
+.entry .main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry .roll {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.entry.ok .icon {
+  color: var(--ok);
+}
+
+.entry.bad .icon,
+.entry.bad .main {
+  color: var(--bad);
+}
+
+.entry.gold .icon,
+.entry.gold .main {
+  color: var(--gold);
+}
+
+.entry.quiet {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.empty {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+@container (max-width: 260px) {
+  .entry .roll,
+  .turn-counts {
+    display: none;
+  }
+
+  .entry {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+
+  .turn-head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+}
+
+/* ---------- 属性 ---------- */
+
+.stats summary {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 0;
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.stat-label {
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.stat-score {
+  font-family: var(--mono);
+  font-weight: 600;
+}
+
+.stat-mod {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.stat-line {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+/* ---------- 建卡 ---------- */
+
+.name-input {
+  width: 100%;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--vscode-input-foreground, var(--fg));
+  background: var(--vscode-input-background, var(--surface));
+  border: 1px solid var(--vscode-input-border, var(--line));
+  border-radius: 3px;
+  outline: none;
+}
+
+.name-input:focus {
+  border-color: var(--accent);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  padding: 2px 9px;
+  font-size: 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: none;
+}
+
+.chip:hover {
+  background: var(--surface);
+}
+
+.chip.on {
+  color: var(--vscode-button-foreground, #fff);
+  background: var(--vscode-button-background, var(--accent));
+  border-color: transparent;
+}
+
+.trait {
+  padding: 6px 10px;
+  border-radius: 5px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.trait-asi {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--gold);
+}
+
+.trait-line {
+  color: var(--dim);
+}
+
+.primary {
+  padding: 6px;
+  border: none;
+  border-radius: 3px;
+  color: var(--vscode-button-foreground, #fff);
+  background: var(--vscode-button-background, var(--accent));
+}
+
+.primary:hover {
+  background: var(--vscode-button-hoverBackground, var(--accent));
+}
+
+/* ---------- 日志折叠 ---------- */
+
+.turn > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.turn > summary::-webkit-details-marker {
+  display: none;
+}
+
+.turn:not([open]) .turn-head {
+  margin-bottom: 0;
+}
+
+.turn:not([open]) > summary:hover .turn-area {
+  text-decoration: underline;
+}
+
+.more {
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.turn.live .turn-area {
+  color: var(--accent);
+}
+
+/* ---------- 委托 ---------- */
+
+.now-line {
+  font-size: 12px;
+}
+
+.now-meta {
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.now-last {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.now-last .now-where {
+  flex: 1;
+  min-width: 0;
+}
+
+.grade {
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.grade.smooth {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+}
+
+.grade.hard {
+  color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 15%, transparent);
+}
+
+.grade.unfinished {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 15%, transparent);
+}
+
+.turn-head {
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+}
+
+.foe {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--bad) 8%, transparent);
+  cursor: help;
+}
+
+.foe-name {
+  font-weight: 600;
+  color: var(--bad);
+}
+
+.foe.elite .foe-name::before {
+  content: '▲ ';
+}
+
+.foe-area {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.foe-fails {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.entry.warn .icon,
+.entry.warn .main {
+  color: var(--warn);
+}
+
+.entry.ok .main {
+  color: var(--ok);
+}
+
+@container (max-width: 260px) {
+  .turn-head {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+}

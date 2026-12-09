@@ -1,0 +1,106 @@
+{
+  "name": "code-dungeon",
+  "displayName": "Code Dungeon",
+  "description": "边写代码边进行的 D&D 5e 地城。只旁观 Claude Code / Codex 的回合，钩子不向模型输出任何内容。",
+  "version": "0.1.0",
+  "publisher": "code-dungeon",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RAN314/code-dungeon.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Visualization"
+  ],
+  "keywords": [
+    "dnd",
+    "dungeon",
+    "idle",
+    "claude",
+    "codex"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:codeDungeon.sidebar",
+    "onCommand:codeDungeon.installClaudeHooks",
+    "onCommand:codeDungeon.simulate",
+    "onCommand:codeDungeon.reset",
+    "onCommand:codeDungeon.recreate"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "codeDungeon",
+          "title": "Code Dungeon",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "codeDungeon": [
+        {
+          "type": "webview",
+          "id": "codeDungeon.sidebar",
+          "name": "地城"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "codeDungeon.installClaudeHooks",
+        "title": "Code Dungeon: 安装 Claude Code 钩子"
+      },
+      {
+        "command": "codeDungeon.simulate",
+        "title": "Code Dungeon: 模拟一轮冒险事件"
+      },
+      {
+        "command": "codeDungeon.reset",
+        "title": "Code Dungeon: 清除存档"
+      },
+      {
+        "command": "codeDungeon.recreate",
+        "title": "Code Dungeon: 重新创建角色"
+      }
+    ],
+    "configuration": {
+      "title": "Code Dungeon",
+      "properties": {
+        "codeDungeon.language": {
+          "type": "string",
+          "enum": [
+            "zh",
+            "en"
+          ],
+          "default": "zh",
+          "description": "界面语言。zh 为简体中文，en 为英文。"
+        },
+        "codeDungeon.eventsFile": {
+          "type": "string",
+          "default": "",
+          "description": "钩子事件 JSONL 路径。留空则使用 ~/.code-dungeon/events.jsonl。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.js",
+    "package": "node esbuild.js && vsce package",
+    "test": "node esbuild.js && node --test dist/test/**/*.test.js",
+    "preview": "node esbuild.js && node dist/preview.js",
+    "simulate": "node scripts/simulate-events.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2"
+  }
+}
