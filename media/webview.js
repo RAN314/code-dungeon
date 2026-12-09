@@ -327,8 +327,10 @@
 
   // ---------- 日志 ----------
 
-  const HEADER = /^(委托|quest) · /;
-  const BOUNDARY = /^(建卡|create|角色已清除|character cleared|回城交付|delivered)/;
+  // 旧版本写的「回合结算」「Git 提交」也要认，否则旧日志会全挤进一组
+  const HEADER = /^(委托|quest|回合结算|turn) · /;
+  const LEGACY_HEADER = /^(回合结算|turn) · /;
+  const BOUNDARY = /^(建卡|create|角色已清除|character cleared|回城交付|delivered|Git 提交|git commit)/;
   const QUIET = /(SessionStart|SessionEnd)/;
   const GRADES = { 顺利: 'smooth', smooth: 'smooth', 苦战: 'hard', 'hard-won': 'hard', 未完成: 'unfinished', unfinished: 'unfinished' };
 
@@ -338,7 +340,7 @@
   }
 
   // 按时间顺序把日志切成委托：小结写在委托末尾，它前面攒下的怪物、NPC 等事件归入这个委托。
-  function groupLog(entries) {
+  function groupLog(entries, live) {
     const groups = [];
     let pending = [];
     const flush = () => {
@@ -356,13 +358,19 @@
         pending.push(entry);
       }
     });
-    // 还没写小结的就是正在进行的委托
-    if (pending.length) groups.push({ header: null, live: true, items: pending });
+    // 有委托在进行时，还没写小结的事件属于它；否则只是零散的记录
+    if (pending.length && live) groups.push({ header: null, live: true, items: pending });
+    else flush();
     return groups.reverse();
   }
 
   // 委托小结行：「委托 · 规模 · 评级 · 地点 · …」
   function headerRow(entry) {
+    if (LEGACY_HEADER.test(entry.text)) {
+      const row = el('div', 'turn-head legacy');
+      row.append(el('span', 'time', clock(entry.ts)), el('span', 'turn-area', entry.text.replace(/ · (?:经验|XP) \+\d+/, '')), el('span', 'xp', '+' + xpOf(entry.text)));
+      return row;
+    }
     const parts = entry.text.split(' · ');
     const grade = GRADES[parts[2]] || 'smooth';
     const area = parts[3] && !/^(侦察|出招|命令|失败|scout|strike|cmd|fail|\d)/.test(parts[3]) ? parts[3] : '';
@@ -412,7 +420,7 @@
       box.append(el('div', 'empty', vm.ui.empty));
       return box;
     }
-    const groups = groupLog(entries);
+    const groups = groupLog(entries, Boolean(vm.hero && vm.hero.quest));
     let firstTurn = true;
     groups.slice(0, MAX_GROUPS).forEach((group) => {
       if (group.live) {
@@ -420,14 +428,14 @@
         const head = el('div', 'turn-head');
         head.append(el('span', 'time', clock(group.items[group.items.length - 1].ts)), el('span', 'turn-area', zh ? '进行中' : 'in progress'));
         wrap.append(head);
-        group.items.forEach((item) => wrap.append(entryRow(item)));
+        group.items.slice().reverse().forEach((item) => wrap.append(entryRow(item)));
         box.append(wrap);
         return;
       }
       if (!group.header) {
         const wrap = el('div', 'single');
         wrap.append(el('span', 'time', clock(group.items[0].ts)));
-        group.items.forEach((item) => wrap.append(entryRow(item)));
+        group.items.slice().reverse().forEach((item) => wrap.append(entryRow(item)));
         box.append(wrap);
         return;
       }
@@ -452,7 +460,7 @@
       const summary = el('summary');
       summary.append(headerRow(group.header));
       wrap.append(summary);
-      group.items.forEach((item) => wrap.append(entryRow(item)));
+      group.items.slice().reverse().forEach((item) => wrap.append(entryRow(item)));
       box.append(wrap);
     });
     if (groups.length > MAX_GROUPS) {

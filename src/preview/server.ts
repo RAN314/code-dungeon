@@ -78,7 +78,28 @@ function questState(): GameState {
   return state;
 }
 
+// 旧版本留下的日志：用来检查旧格式也能正确分组
+function legacyState(): GameState {
+  const state = playState();
+  const old = [
+    ['meta', 'Git 提交 5fceb3a · refactor: 更新情绪子模块 · 经验 +35'],
+    ['meta', '回合结算 · 探索 · 6 步 · 探索 2 · 下楼 1 · src/core · 经验 +6'],
+    ['explore', '下到地下 2 层 · 新纪录'],
+    ['combat', '遇敌 史莱姆 · HP 9 · AC 8 · src/perception'],
+    ['combat', '击败 史莱姆 · 经验 +12'],
+    ['meta', '回合结算 · 探索 · 14 步 · 探索 7 · 遇敌 3 · 击败 3 · src/perception · 经验 +56'],
+    ['combat', '遇敌 狗头人 · HP 5 · AC 12 · src/vision'],
+    ['combat', '击败 狗头人 · 经验 +8'],
+  ] as const;
+  const start = Date.now() - 3600000;
+  state.log = old.map(([kind, text], index) => ({ id: index + 1, ts: start + index * 60000, kind, text }));
+  state.logSeq = old.length;
+  state.lastQuest = null;
+  return state;
+}
+
 const screens: Record<string, GameState> = {
+  legacy: legacyState(),
   create: emptyState('zh'),
   play: playState(),
   quest: questState(),

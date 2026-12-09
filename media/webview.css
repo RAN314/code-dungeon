@@ -712,3 +712,13 @@ h3 {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
   }
 }
+
+.turn-head.legacy {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.turn-head.legacy .turn-area {
+  font-family: inherit;
+  font-weight: normal;
+  color: var(--dim);
+}
