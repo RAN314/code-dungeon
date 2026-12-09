@@ -141,6 +141,8 @@ export interface GameState {
   project: string;
   lastQuest: QuestSummary | null;
   foes: Foe[];
+  // 多个 VS Code 窗口共用一份存档时的进度：events.jsonl 读到的字节、每个仓库处理到的 reflog 时间
+  sync?: { eventsOffset: number; gitSeen: Record<string, number> };
 }
 
 export type GameEvent =

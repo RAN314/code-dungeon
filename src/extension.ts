@@ -3,29 +3,33 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { PATH_TOKEN, projectName } from './game/dungeon';
+import { projectName } from './game/dungeon';
 import { emptyState, noteProject, reduce } from './game/engine';
 import { HOOK_MARKER, claudeEvents, hasOurHooks, mergeHookFile, removeOurHooks, type HooksFile } from './game/hooksConfig';
 import { newOwnCommits, parseReflog } from './game/gitlog';
-import { dedupeKey, mapHookRecord, type HookRecord } from './game/mappers';
+import { dedupeKey, mapHookRecord } from './game/mappers';
 import type { ClassId, GameEvent, GameState, Lang, RaceId } from './game/types';
 import { buildView, statusText } from './game/view';
+import { SaveStore, normalizeSave, readNewRecords } from './store';
 import { sidebarHtml } from './webview/html';
 
+// 内存里的 state 只是磁盘存档的副本，用来显示；所有改动都经过 store.transact
 let state: GameState;
+let store: SaveStore;
+let seenMtime = 0;
 let view: vscode.WebviewView | undefined;
 let status: vscode.StatusBarItem;
 let contextRef: vscode.ExtensionContext;
 const recent = new Map<string, number>();
-// 已经处理过的最新一条 reflog 的时间；0 表示还没取基线
-let reflogSeen = 0;
-let eventOffset = 0;
-let eventRemainder = '';
+// 打字攒到一起，每隔一会儿写一次，不必每个按键都写盘
+let typingPending = 0;
+let typingFlushedAt = 0;
+const TYPING_FLUSH_MS = 2000;
 
 export function activate(context: vscode.ExtensionContext): void {
   contextRef = context;
-  state = loadState();
-  noteProject(state, projectName(workspacePath()));
+  store = new SaveStore(path.join(os.homedir(), '.code-dungeon'));
+  state = store.read(lang()) ?? legacySave() ?? emptyState(lang());
   try {
     refreshInstalledHooks();
   } catch {
@@ -40,27 +44,24 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.installClaudeHooksUser', installClaudeUser));
   context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.simulate', simulate));
   context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.reset', reset));
-  context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.recreate', () => ingest({ kind: 'recreate' })));
+  context.subscriptions.push(vscode.commands.registerCommand('codeDungeon.recreate', () => mutate((s) => reduce(s, { kind: 'recreate' }))));
   context.subscriptions.push(vscode.workspace.onDidChangeTextDocument(onType));
   context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => {
     if (event.affectsConfiguration('codeDungeon.language')) refresh();
   }));
-  const timers = [setInterval(pollEvents, 800), setInterval(pollGit, 6000)];
+  const timers = [setInterval(tick, 800), setInterval(pollGit, 6000)];
   context.subscriptions.push({ dispose: () => timers.forEach(clearInterval) });
-  try {
-    eventOffset = fs.statSync(eventsFile()).size;
-  } catch {
-    eventOffset = 0;
-  }
+  // 第一次运行时从事件文件的末尾开始读，不补算以前的事件
+  mutate((s) => {
+    if (!s.sync) s.sync = { eventsOffset: fileSize(eventsFile()), gitSeen: {} };
+    noteProject(s, projectName(workspacePath()));
+    return s;
+  });
   refresh();
 }
 
 export function deactivate(): void {
-  persist();
-}
-
-function homeSave(): string {
-  return path.join(os.homedir(), '.code-dungeon', 'hero.json');
+  // 改动都已经在发生时写进磁盘；这里不再写，免得旧副本覆盖别的窗口的新存档
 }
 
 function eventsFile(): string {
@@ -76,15 +77,28 @@ function lang(): Lang {
   return vscode.workspace.getConfiguration('codeDungeon').get<string>('language', 'zh') === 'en' ? 'en' : 'zh';
 }
 
-function ingest(event: GameEvent, via: 'hook' | 'local' = 'local'): void {
-  if (via === 'hook' && (event.kind === 'prompt' || event.kind === 'stop' || event.kind === 'permission' || event.kind === 'session-start' || event.kind === 'session-end')) {
-    const key = dedupeKey(event);
-    const now = Date.now();
-    if (now - (recent.get(key) ?? 0) < 1500) return;
-    recent.set(key, now);
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
   }
-  state = reduce(state, event);
-  persist();
+}
+
+// 旧版本只存在 globalState 里的存档，第一次启动时搬到磁盘
+function legacySave(): GameState | undefined {
+  return normalizeSave(contextRef.globalState.get<GameState>('codeDungeon.hero'), lang());
+}
+
+// 在锁里改存档；锁被别的窗口占着就稍后重试
+function mutate(change: (state: GameState) => GameState, attempt = 0): void {
+  const next = store.transact(lang(), () => legacySave() ?? emptyState(lang()), change);
+  if (!next) {
+    if (attempt < 30) setTimeout(() => mutate(change, attempt + 1), 100);
+    return;
+  }
+  state = next;
+  seenMtime = store.mtime();
   refresh();
 }
 
@@ -103,15 +117,15 @@ function resolveWebviewView(webviewView: vscode.WebviewView): void {
   webviewView.webview.onDidReceiveMessage((message: { type?: string; lang?: Lang; name?: string; raceId?: RaceId; classId?: ClassId }) => {
     if (message.type === 'ready') refresh();
     if (message.type === 'lang' && (message.lang === 'zh' || message.lang === 'en')) {
-      state = reduce(state, { kind: 'lang', lang: message.lang });
-      void vscode.workspace.getConfiguration('codeDungeon').update('language', message.lang, vscode.ConfigurationTarget.Global);
-      persist();
-      refresh();
+      const next = message.lang;
+      void vscode.workspace.getConfiguration('codeDungeon').update('language', next, vscode.ConfigurationTarget.Global);
+      mutate((s) => reduce(s, { kind: 'lang', lang: next }));
     }
     if (message.type === 'create' && message.raceId && message.classId) {
-      ingest({ kind: 'create', name: String(message.name ?? '旅者'), raceId: message.raceId, classId: message.classId });
+      const event: GameEvent = { kind: 'create', name: String(message.name ?? '旅者'), raceId: message.raceId, classId: message.classId };
+      mutate((s) => reduce(s, event));
     }
-    if (message.type === 'recreate') ingest({ kind: 'recreate' });
+    if (message.type === 'recreate') mutate((s) => reduce(s, { kind: 'recreate' }));
     if (message.type === 'wipe') wipe();
   });
   refresh();
@@ -121,12 +135,53 @@ function onType(event: vscode.TextDocumentChangeEvent): void {
   if (event.document.uri.scheme !== 'file') return;
   if (event.reason !== undefined) return;
   if (Object.keys(state.quests).length) return;
-  let chars = 0;
   for (const change of event.contentChanges) {
-    if (change.text.length > 80) continue;
-    chars += change.text.length;
+    if (change.text.length <= 80) typingPending += change.text.length;
   }
-  if (chars > 0) ingest({ kind: 'typing', chars });
+}
+
+// 每次心跳：写攒下的打字，处理新事件；没有新事件时看看别的窗口有没有改过存档
+function tick(): void {
+  if (typingPending > 0 && Date.now() - typingFlushedAt >= TYPING_FLUSH_MS) {
+    const chars = typingPending;
+    typingPending = 0;
+    typingFlushedAt = Date.now();
+    mutate((s) => reduce(s, { kind: 'typing', chars }));
+  }
+  if (fileSize(eventsFile()) !== (state.sync?.eventsOffset ?? 0)) {
+    mutate(processEvents);
+    return;
+  }
+  const mtime = store.mtime();
+  if (mtime && mtime !== seenMtime) {
+    seenMtime = mtime;
+    state = store.read(lang()) ?? state;
+    refresh();
+  }
+}
+
+// 从存档里记的位置接着读事件。偏移量跟着存档走，所以每条事件只会被一个窗口处理一次。
+function processEvents(current: GameState): GameState {
+  const sync = current.sync ?? { eventsOffset: 0, gitSeen: {} };
+  const { records, offset } = readNewRecords(eventsFile(), sync.eventsOffset);
+  let next = current;
+  for (const record of records) {
+    const event = mapHookRecord(record);
+    if (!event || isDuplicate(event)) continue;
+    next = reduce(next, event);
+  }
+  next.sync = { ...sync, eventsOffset: offset };
+  return next;
+}
+
+// 钩子同时装在用户级和项目级时，同一个事件会写两遍
+function isDuplicate(event: GameEvent): boolean {
+  if (event.kind !== 'prompt' && event.kind !== 'stop' && event.kind !== 'permission' && event.kind !== 'session-start' && event.kind !== 'session-end') return false;
+  const key = dedupeKey(event);
+  const now = Date.now();
+  if (now - (recent.get(key) ?? 0) < 1500) return true;
+  recent.set(key, now);
+  return false;
 }
 
 async function pollGit(): Promise<void> {
@@ -135,49 +190,19 @@ async function pollGit(): Promise<void> {
   const entries = parseReflog(await git(cwd, ['reflog', '-n', '20', '--date=unix', '--format=%gd%x09%H%x09%gs']));
   if (!entries.length) return;
   const latest = entries[0].time;
-  // 启动时只记基线，不补算扩展没运行时的提交
-  if (!reflogSeen) {
-    reflogSeen = latest;
-    return;
-  }
-  const fresh = newOwnCommits(entries, reflogSeen);
-  reflogSeen = Math.max(reflogSeen, latest);
-  for (const commit of fresh) ingest({ kind: 'commit', hash: commit.hash, message: commit.message });
-}
-
-function pollEvents(): void {
-  const file = eventsFile();
-  let stat: fs.Stats;
-  try {
-    stat = fs.statSync(file);
-  } catch {
-    return;
-  }
-  if (stat.size < eventOffset) {
-    eventOffset = 0;
-    eventRemainder = '';
-  }
-  if (stat.size === eventOffset) return;
-  const fd = fs.openSync(file, 'r');
-  const length = stat.size - eventOffset;
-  const buffer = Buffer.alloc(length);
-  fs.readSync(fd, buffer, 0, length, eventOffset);
-  fs.closeSync(fd);
-  eventOffset = stat.size;
-  const text = eventRemainder + buffer.toString('utf8');
-  const lines = text.split('\n');
-  eventRemainder = lines.pop() ?? '';
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    let record: HookRecord;
-    try {
-      record = JSON.parse(line) as HookRecord;
-    } catch {
-      continue;
+  // 处理进度按仓库记在存档里，两个窗口开同一个仓库也只算一次
+  if ((state.sync?.gitSeen[cwd] ?? 0) >= latest) return;
+  mutate((s) => {
+    const sync = s.sync ?? { eventsOffset: 0, gitSeen: {} };
+    const seen = sync.gitSeen[cwd];
+    let next = s;
+    // 第一次见到这个仓库只记基线，不补算以前的提交
+    if (seen !== undefined) {
+      for (const commit of newOwnCommits(entries, seen)) next = reduce(next, { kind: 'commit', hash: commit.hash, message: commit.message });
     }
-    const event = mapHookRecord(record, workspacePath());
-    if (event) ingest(event, 'hook');
-  }
+    next.sync = { ...sync, gitSeen: { ...sync.gitSeen, [cwd]: Math.max(seen ?? 0, latest) } };
+    return next;
+  });
 }
 
 function userSettingsPath(): string {
@@ -202,9 +227,7 @@ async function installClaude(): Promise<void> {
   }
   const script = copyHook();
   const settingsPath = path.join(folder, '.claude', 'settings.json');
-  const next = mergeHookFile(readJson(settingsPath), claudeEvents(script));
-  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-  fs.writeFileSync(settingsPath, `${JSON.stringify(next, null, 2)}\n`);
+  writeJson(settingsPath, mergeHookFile(readJson(settingsPath), claudeEvents(script)));
   void vscode.window.showInformationMessage('已写入 .claude/settings.json。钩子为 async，退出码 0，标准输出为空，不会把内容送回模型。');
 }
 
@@ -263,24 +286,19 @@ async function reset(): Promise<void> {
   wipe();
 }
 
-// 清除存档：globalState、hero.json 和 events.jsonl。钩子配置和探针数据不动。
+// 清除存档：存档换成空的、清空 events.jsonl、去掉旧的 globalState。钩子配置和探针数据不动。
 function wipe(): void {
-  state = emptyState(lang());
   recent.clear();
+  typingPending = 0;
   void contextRef.globalState.update('codeDungeon.hero', undefined);
-  try {
-    fs.rmSync(homeSave(), { force: true });
-  } catch {
-    /* 文件可能本来就不在 */
-  }
-  try {
-    if (fs.existsSync(eventsFile())) fs.writeFileSync(eventsFile(), '');
-  } catch {
-    /* 同上 */
-  }
-  eventOffset = 0;
-  eventRemainder = '';
-  refresh();
+  mutate(() => {
+    try {
+      if (fs.existsSync(eventsFile())) fs.writeFileSync(eventsFile(), '');
+    } catch {
+      /* 文件可能本来就不在 */
+    }
+    return { ...emptyState(lang()), sync: { eventsOffset: 0, gitSeen: {} } };
+  });
   void vscode.window.showInformationMessage('Code Dungeon 存档已清除。');
 }
 
@@ -302,53 +320,4 @@ function git(cwd: string, args: string[]): Promise<string> {
     child.on('close', () => resolve(out.trim()));
     child.on('error', () => resolve(''));
   });
-}
-
-function loadState(): GameState {
-  const fromDisk = readSave(homeSave());
-  const fromGlobal = contextRef.globalState.get<GameState>('codeDungeon.hero');
-  const raw = fromDisk ?? fromGlobal;
-  if (!raw || raw.v !== 1) return emptyState(lang());
-  const base = emptyState(raw.lang === 'en' ? 'en' : 'zh');
-  const hero = raw.hero ?? null;
-  if (hero && !Array.isArray(hero.visited)) hero.visited = [];
-  // 旧版本可能从 sed 表达式里误取了 s/^ 这样的「模块」，载入时去掉
-  if (hero) hero.visited = hero.visited.filter((room) => PATH_TOKEN.test(room));
-  return {
-    ...base,
-    lang: raw.lang === 'en' ? 'en' : 'zh',
-    hero,
-    log: Array.isArray(raw.log) ? raw.log.slice(-80) : [],
-    logSeq: raw.logSeq ?? 0,
-    // 旧版本的回合、模式、敌人等字段不再使用，直接丢掉
-    waiting: isRecord(raw.waiting) ? raw.waiting : {},
-    quests: isRecord(raw.quests) ? raw.quests : {},
-    area: raw.area && PATH_TOKEN.test(raw.area) ? raw.area : '',
-    project: raw.project ?? '',
-    lastQuest: raw.lastQuest ?? null,
-    foes: Array.isArray(raw.foes) ? raw.foes : [],
-  };
-}
-
-function persist(): void {
-  const save: GameState = { ...state, log: state.log.slice(-80) };
-  void contextRef.globalState.update('codeDungeon.hero', save);
-  try {
-    fs.mkdirSync(path.dirname(homeSave()), { recursive: true });
-    fs.writeFileSync(homeSave(), JSON.stringify(save));
-  } catch {
-    /* home directory may be read-only in some hosts */
-  }
-}
-
-function isRecord(value: unknown): value is object {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function readSave(file: string): GameState | undefined {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as GameState;
-  } catch {
-    return undefined;
-  }
 }

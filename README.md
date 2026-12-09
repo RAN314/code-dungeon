@@ -43,7 +43,7 @@ npm run preview
 - **用户级**（推荐）：命令 **Code Dungeon: 安装 Claude Code 钩子（用户级，所有项目）**，写进 `~/.claude/settings.json`，任何目录启动的 Claude 会话都会记录。同时会去掉当前项目里的那份，避免同一事件触发两次。
 - **当前项目**：命令 **Code Dungeon: 安装 Claude Code 钩子（当前项目）**，写进项目的 `.claude/settings.json`。用户级已经装了的话不会再装。注意这个文件如果没被 `.gitignore` 忽略，可能会被提交进项目仓库。
 
-扩展启动时会刷新 `~/.code-dungeon/hook.js` 和已经装过的配置；用户级装了的话，当前项目里残留的那份会被删掉。已经开着的 Claude 会话要重开才会用上新配置。侧栏只显示 `cwd` 和当前 VS Code 打开的文件夹相关的会话。
+扩展启动时会刷新 `~/.code-dungeon/hook.js` 和已经装过的配置；用户级装了的话，当前项目里残留的那份会被删掉。已经开着的 Claude 会话要重开才会用上新配置。
 
 ## 角色
 
@@ -96,14 +96,11 @@ npm run preview
 
 ## 存档
 
-英雄、日志和当前区域存在两处，都是全局的，不按项目拆开：
+只有一份存档 `~/.code-dungeon/hero.json`，全局共用，不按项目拆开。不管 Claude 在哪个目录工作，都喂给同一个英雄；换一个文件夹打开 VS Code，还是同一个英雄。
 
-- VS Code `globalState`（键 `codeDungeon.hero`）
-- `~/.code-dungeon/hero.json`
+同时开着多个 VS Code 窗口也没问题：每次改动都在文件锁（`hero.lock`）里读最新存档、修改、写回；`events.jsonl` 读到哪里也记在存档里，每条事件只会被一个窗口处理一次。其他窗口发现存档变了就重新读来显示。旧版本存在 VS Code `globalState` 里的存档，第一次启动时会搬到磁盘。
 
-换一个文件夹打开，还是同一个英雄。
-
-**清除存档**：侧栏底部的「清除存档」（点两次确认），或命令面板 **Code Dungeon: 清除存档**。会删掉 globalState 里的存档、`hero.json`，并清空 `events.jsonl`。钩子配置、`hook.js` 和探针数据（`probe`、`probe.jsonl`）保留。「重选角色」只清角色，日志保留。
+**清除存档**：侧栏底部的「清除存档」（点两次确认），或命令面板 **Code Dungeon: 清除存档**。会清空 `hero.json` 和 `events.jsonl`，并去掉 globalState 里的旧存档。钩子配置、`hook.js` 和探针数据（`probe`、`probe.jsonl`）保留。「重选角色」只清角色，日志保留。
 
 ## 没有 Claude Code 时
 

@@ -30,17 +30,6 @@ function cmdKindOf(value: string | undefined): CmdKind | undefined {
   return CMD_KINDS.find((kind) => kind === value);
 }
 
-export function pathsRelated(workspace: string | undefined, cwd: string | undefined): boolean {
-  if (!workspace || !cwd) return true;
-  const a = normalize(workspace);
-  const b = normalize(cwd);
-  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
-}
-
-function normalize(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '');
-}
-
 export function toolCategory(name: string | undefined): 'read' | 'edit' | 'bash' | 'other' {
   const value = (name ?? '').toLowerCase().replace(/[^a-z]/g, '');
   if (['read', 'glob', 'grep', 'ls', 'notebookread'].includes(value)) return 'read';
@@ -49,9 +38,8 @@ export function toolCategory(name: string | undefined): 'read' | 'edit' | 'bash'
   return 'other';
 }
 
-export function mapHookRecord(record: HookRecord, workspace?: string): GameEvent | null {
+export function mapHookRecord(record: HookRecord): GameEvent | null {
   if (!record || typeof record !== 'object') return null;
-  if (!pathsRelated(workspace, record.cwd)) return null;
   const source = record.source === 'codex' || record.source === 'codex-notify' ? 'codex' : 'claude';
   const event = record.event ?? '';
   const sessionId = record.sessionId;
