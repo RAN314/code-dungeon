@@ -6,6 +6,7 @@ import * as vscode from 'vscode';
 import { projectName } from './game/dungeon';
 import { emptyState, noteProject, reduce } from './game/engine';
 import { HOOK_MARKER, claudeEvents, mergeHookFile, type HooksFile } from './game/hooksConfig';
+import { newOwnCommits, parseReflog } from './game/gitlog';
 import { dedupeKey, mapHookRecord, type HookRecord } from './game/mappers';
 import type { ClassId, GameEvent, GameState, Lang, RaceId } from './game/types';
 import { buildView, statusText } from './game/view';
@@ -16,7 +17,8 @@ let view: vscode.WebviewView | undefined;
 let status: vscode.StatusBarItem;
 let contextRef: vscode.ExtensionContext;
 const recent = new Map<string, number>();
-let gitHead = '';
+// 已经处理过的最新一条 reflog 的时间；0 表示还没取基线
+let reflogSeen = 0;
 let eventOffset = 0;
 let eventRemainder = '';
 
@@ -129,16 +131,17 @@ function onType(event: vscode.TextDocumentChangeEvent): void {
 async function pollGit(): Promise<void> {
   const cwd = workspacePath();
   if (!cwd) return;
-  const head = (await git(cwd, ['rev-parse', 'HEAD'])).trim();
-  if (!gitHead) {
-    gitHead = head;
+  const entries = parseReflog(await git(cwd, ['reflog', '-n', '20', '--date=unix', '--format=%gd%x09%H%x09%gs']));
+  if (!entries.length) return;
+  const latest = entries[0].time;
+  // 启动时只记基线，不补算扩展没运行时的提交
+  if (!reflogSeen) {
+    reflogSeen = latest;
     return;
   }
-  if (head && head !== gitHead) {
-    const message = await git(cwd, ['log', '-1', '--pretty=%s']);
-    gitHead = head;
-    ingest({ kind: 'commit', hash: head, message });
-  }
+  const fresh = newOwnCommits(entries, reflogSeen);
+  reflogSeen = Math.max(reflogSeen, latest);
+  for (const commit of fresh) ingest({ kind: 'commit', hash: commit.hash, message: commit.message });
 }
 
 function pollEvents(): void {
