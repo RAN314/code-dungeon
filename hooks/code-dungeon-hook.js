@@ -30,6 +30,8 @@ function category(name) {
 
 function commandWrites(command) {
   if (!command) return false;
+  // 重定向到 /dev/null 或另一个文件描述符（2>&1）不是写文件
+  command = command.replace(/\d*>{1,2}\s*(\/dev\/null|&\d)/g, ' ');
   if (/\bsed\b/.test(command) && /(^|\s)-i(\s|$)|--in-place/.test(command)) return true;
   if (/\btee(\s|$)/.test(command)) return true;
   if (/\b(mv|cp)(\s|$)/.test(command)) return true;
@@ -65,13 +67,33 @@ function projectOf(cwd) {
   return name.slice(0, 32);
 }
 
+// 只由路径常用字符组成的片段才当路径；带 ^ $ * [ ] 之类的是正则或 shell 表达式，比如 sed 's/^ *//'
+const PATH_TOKEN = /^[\p{L}\p{N}_.\-/~@+]+$/u;
+
+function pathExists(token, cwd) {
+  try {
+    const expanded = token.startsWith('~') ? path.join(os.homedir(), token.slice(1)) : token;
+    const root = path.resolve(typeof cwd === 'string' ? cwd : process.cwd());
+    const full = path.resolve(root, expanded);
+    // 工作目录外的不算，/dev/null、/tmp 之类的系统路径就排除了
+    if (full !== root && !full.startsWith(root + path.sep)) return false;
+    if (fs.existsSync(full)) return true;
+    return /\.[a-z0-9]{1,6}$/i.test(token) && fs.existsSync(path.dirname(full));
+  } catch (_) {
+    return false;
+  }
+}
+
 function commandModule(input, cwd) {
   const command = input && typeof input.command === 'string' ? input.command : '';
   if (!command) return undefined;
   const tokens = command.split(/[\s"'`;|&<>()]+/).slice(0, 48);
   for (const token of tokens) {
     if (!token || token.startsWith('-') || token.includes('://') || token.length > 180 || /^s\/.+\//.test(token)) continue;
+    if (!PATH_TOKEN.test(token)) continue;
     if (!token.includes('/') && !/\.[a-z0-9]{1,6}$/i.test(token)) continue;
+    // 只认工作目录里真实存在的路径（新建的文件看它的目录），分支名 origin/dev、远端地址、系统路径之类的就排除了
+    if (!pathExists(token, cwd)) continue;
     const mod = moduleOf(token.replace(/^~\/?/, ''), cwd);
     if (mod && mod !== '.') return mod;
   }

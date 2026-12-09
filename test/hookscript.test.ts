@@ -5,6 +5,10 @@ import * as os from 'os';
 import * as path from 'path';
 import test from 'node:test';
 
+// 钩子只认真实存在的路径，所以准备一个带目录的假项目
+const WORK = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cd-work-')), 'code-dungeon');
+for (const dir of ['src/api', 'src/game', 'src/docs', 'src/auth']) fs.mkdirSync(path.join(WORK, dir), { recursive: true });
+
 test('hook script records length only and prints nothing', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-'));
   const file = path.join(dir, 'events.jsonl');
@@ -38,7 +42,7 @@ test('hook keeps a bash path and the project, and drops the command', () => {
   const input = JSON.stringify({
     hook_event_name: 'PostToolUse',
     session_id: 'sess',
-    cwd: '/work/code-dungeon',
+    cwd: WORK,
     tool_name: 'Bash',
     tool_input: { command: 'npm test src/api/test_auth.py && echo SECRET_CMD' },
   });
@@ -64,7 +68,7 @@ test('hook classifies real Edit, Write, and Read payloads and a writing shell', 
     {
       hook_event_name: 'PostToolUse',
       session_id: 'sess',
-      cwd: '/work/code-dungeon',
+      cwd: WORK,
       tool_name: 'Edit',
       tool_input: { file_path: '/work/code-dungeon/src/auth/login.ts', old_string: 'SECRET_OLD', new_string: 'SECRET_NEW' },
       tool_response: { filePath: '/work/code-dungeon/src/auth/login.ts', success: true },
@@ -72,21 +76,21 @@ test('hook classifies real Edit, Write, and Read payloads and a writing shell', 
     {
       hook_event_name: 'PostToolUse',
       session_id: 'sess',
-      cwd: '/work/code-dungeon',
+      cwd: WORK,
       tool_name: 'Write',
       tool_input: { file_path: 'src/api/handler.ts', content: 'SECRET_BODY' },
     },
     {
       hook_event_name: 'PreToolUse',
       session_id: 'sess',
-      cwd: '/work/code-dungeon',
+      cwd: WORK,
       tool_name: 'Read',
       tool_input: { file_path: 'src/db/query.ts' },
     },
     {
       hook_event_name: 'PostToolUse',
       session_id: 'sess',
-      cwd: '/work/code-dungeon',
+      cwd: WORK,
       tool_name: 'Bash',
       tool_input: { command: "sed -i 's/a/b/' src/game/hero.ts" },
     },
@@ -173,4 +177,25 @@ test('hook records command kind, exit code, and changed lines without content', 
   const text = fs.readFileSync(file, 'utf8');
   assert.equal(text.includes('SECRET'), false);
   assert.equal(text.includes('npm test'), false);
+});
+
+test('sed fragments, branch names, and /dev/null redirects are not mistaken for paths or writes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-sed-'));
+  const file = path.join(dir, 'events.jsonl');
+  const script = path.join(process.cwd(), 'hooks', 'code-dungeon-hook.js');
+  const send = (command: string) => spawnSync(process.execPath, [script, '--source', 'claude', '--code-dungeon'], {
+    input: JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 's', cwd: WORK, tool_name: 'Bash', tool_input: { command } }),
+    encoding: 'utf8',
+    env: { ...process.env, CODE_DUNGEON_EVENTS: file },
+  });
+  send("sed 's/^ *//' notes.txt | grep -E '^[a-z]+/x'");
+  send("sed -e 's/^ *//' src/docs/guide.md");
+  send('git log origin/tech --oneline 2>/dev/null');
+  const rows = fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(rows[0].module, undefined);
+  assert.equal(rows[1].module, 'src/docs');
+  // 分支名不是目录；重定向到 /dev/null 不算写文件
+  assert.equal(rows[2].module, undefined);
+  assert.equal(rows[2].writes, undefined);
+  assert.equal(fs.readFileSync(file, 'utf8').includes('s/^'), false);
 });

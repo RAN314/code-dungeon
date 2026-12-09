@@ -216,6 +216,8 @@ test('bash without a path uses the project folder', () => {
   assert.equal(projectName('/work/code-dungeon'), 'code-dungeon');
   assert.equal(moduleFromCommand('npm test src/auth/login.test.ts && echo SECRET'), 'src/auth');
   assert.equal(moduleFromCommand('npm test'), '');
+  assert.equal(moduleFromCommand("sed -e 's/^ *//' src/docs/guide.md"), 'src/docs');
+  assert.equal(moduleFromCommand("sed 's/^ *//' notes.txt"), '');
   const mapped = mapHookRecord({ event: 'PostToolUse', source: 'claude', category: 'bash', cwd: '/work/code-dungeon', project: 'code-dungeon' });
   assert.equal(mapped?.kind, 'tool');
   if (mapped?.kind === 'tool') {

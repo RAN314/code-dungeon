@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { projectName } from './game/dungeon';
+import { PATH_TOKEN, projectName } from './game/dungeon';
 import { emptyState, noteProject, reduce } from './game/engine';
 import { HOOK_MARKER, claudeEvents, mergeHookFile, type HooksFile } from './game/hooksConfig';
 import { newOwnCommits, parseReflog } from './game/gitlog';
@@ -280,6 +280,8 @@ function loadState(): GameState {
   const base = emptyState(raw.lang === 'en' ? 'en' : 'zh');
   const hero = raw.hero ?? null;
   if (hero && !Array.isArray(hero.visited)) hero.visited = [];
+  // 旧版本可能从 sed 表达式里误取了 s/^ 这样的「模块」，载入时去掉
+  if (hero) hero.visited = hero.visited.filter((room) => PATH_TOKEN.test(room));
   return {
     ...base,
     lang: raw.lang === 'en' ? 'en' : 'zh',
@@ -289,7 +291,7 @@ function loadState(): GameState {
     // 旧版本的回合、模式、敌人等字段不再使用，直接丢掉
     waiting: isRecord(raw.waiting) ? raw.waiting : {},
     quests: isRecord(raw.quests) ? raw.quests : {},
-    area: raw.area ?? '',
+    area: raw.area && PATH_TOKEN.test(raw.area) ? raw.area : '',
     project: raw.project ?? '',
     lastQuest: raw.lastQuest ?? null,
     foes: Array.isArray(raw.foes) ? raw.foes : [],
