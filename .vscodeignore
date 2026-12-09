@@ -9,4 +9,3 @@ esbuild.js
 dist/preview.js
 dist/test/**
 **/*.ts
-iter-notes.md
