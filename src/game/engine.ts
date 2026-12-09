@@ -179,6 +179,9 @@ function newQuest(source: string, promptLength: number, promptInspiration: numbe
     waited: false,
     hpLost: 0,
     xp: 0,
+    edits: {},
+    reads: {},
+    cmds: {},
   };
 }
 
@@ -209,14 +212,72 @@ function onTool(state: GameState, session: string, event: ToolEvent, rng: Rng): 
     delete state.waiting[session];
     quest.waited = true;
   }
-  if (event.category === 'read') quest.scouts += 1;
-  if (event.category === 'edit' || event.writes) strike(state, quest, event.lines ?? 1);
+  const where = room || event.project || '';
+  if (event.category === 'read') {
+    quest.scouts += 1;
+    if (where) tally(quest, 'reads', where, 1);
+  }
+  if (event.category === 'edit' || event.writes) {
+    strike(state, quest, event.lines ?? 1);
+    if (event.category === 'edit') {
+      const target = event.fileName ? (room ? `${room}/${event.fileName}` : event.fileName) : where || '?';
+      tally(quest, 'edits', target, Math.max(1, event.lines ?? 1));
+    }
+  }
   if (event.category === 'bash') {
     quest.commands += 1;
     const kind = event.cmdKind ?? 'other';
+    quest.cmds = quest.cmds ?? {};
+    const slot = (quest.cmds[kind] = quest.cmds[kind] ?? { ok: 0, fail: 0 });
+    if (event.failed) slot.fail += 1;
+    else slot.ok += 1;
     if (event.failed) commandFailed(state, quest, kind, event.exitCode, rng);
     else commandPassed(state, quest, kind);
   }
+}
+
+function tally(quest: Quest, field: 'edits' | 'reads', key: string, amount: number): void {
+  // 旧存档里进行中的委托没有明细字段
+  const bucket = (quest[field] = quest[field] ?? {});
+  bucket[key] = (bucket[key] ?? 0) + amount;
+}
+
+const CMD_NAMES: Record<CmdKind, [string, string]> = {
+  test: ['测试', 'tests'],
+  build: ['编译', 'build'],
+  lint: ['检查', 'lint'],
+  install: ['安装依赖', 'install'],
+  git: ['git', 'git'],
+  run: ['运行', 'run'],
+  other: ['其他命令', 'other'],
+};
+
+// 委托明细：改了哪些文件、看了哪些模块、跑了哪些命令。只有名字和次数，没有内容。
+function questDetail(quest: Quest, lang: Lang): string[] {
+  const zh = lang === 'zh';
+  const lines: string[] = [];
+  const edits = Object.entries(quest.edits ?? {}).sort((a, b) => b[1] - a[1]);
+  edits.slice(0, 4).forEach(([file, count]) => lines.push(zh ? `改 ${file} +${count} 行` : `edit ${file} +${count} lines`));
+  if (edits.length > 4) {
+    const rest = edits.slice(4);
+    const sum = rest.reduce((total, [, count]) => total + count, 0);
+    lines.push(zh ? `改 另外 ${rest.length} 个文件 +${sum} 行` : `edit ${rest.length} more files +${sum} lines`);
+  }
+  const reads = Object.entries(quest.reads ?? {}).sort((a, b) => b[1] - a[1]);
+  if (reads.length) {
+    const top = reads.slice(0, 3).map(([where, count]) => (count > 1 ? `${where} ×${count}` : where)).join(' · ');
+    const more = reads.length > 3 ? (zh ? ` 等 ${reads.length} 处` : ` +${reads.length - 3} more`) : '';
+    lines.push((zh ? '看 ' : 'read ') + top + more);
+  }
+  for (const [kind, { ok, fail }] of Object.entries(quest.cmds ?? {})) {
+    const name = CMD_NAMES[kind as CmdKind] ?? CMD_NAMES.other;
+    const bits = [];
+    if (ok) bits.push(zh ? `通过 ${ok}` : `${ok} ok`);
+    if (fail) bits.push(zh ? `失败 ${fail}` : `${fail} failed`);
+    lines.push(`${zh ? name[0] : name[1]} ${bits.join(' · ')}`);
+  }
+  if (quest.allies) lines.push(zh ? `同伴 ${quest.allies} 次` : `${quest.allies} allies`);
+  return lines;
 }
 
 // 出招：改动行数决定这一下有多重，大改动是重击
@@ -346,7 +407,7 @@ function finishQuest(state: GameState, session: string, _rng: Rng): void {
   bits.push(`${minutes} ${zh ? '分钟' : 'min'}`);
   if (hero.hp > before) bits.push(`${zh ? '喘息' : 'breather'} +${hero.hp - before}`);
   bits.push(zh ? `经验 +${quest.xp}` : `XP +${quest.xp}`);
-  pushLog(state, 'meta', bits.join(' · '));
+  pushLog(state, 'meta', bits.join(' · '), questDetail(quest, state.lang));
   state.lastQuest = {
     size: quest.size,
     area: quest.area,

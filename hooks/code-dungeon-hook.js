@@ -170,6 +170,8 @@ function recordFrom(raw, source) {
     promptLength,
     cmdKind: toolCategory === 'bash' ? commandKind(command) : undefined,
     lines: toolCategory === 'edit' ? changedLines(raw) : undefined,
+    // 只留文件名，用于委托明细里的「改了哪个文件」
+    fileName: toolCategory === 'edit' && typeof fileOf(raw.tool_input) === 'string' ? path.basename(fileOf(raw.tool_input)) : undefined,
     exitCode: event === 'PostToolUseFailure' ? exitCodeOf(raw.error) : undefined,
     interrupted: raw.is_interrupt === true || undefined,
     durationMs: typeof raw.duration_ms === 'number' ? raw.duration_ms : undefined,

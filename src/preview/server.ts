@@ -22,7 +22,7 @@ function step(state: GameState, event: GameEvent): GameState {
   return reduce(state, event, rng);
 }
 
-type Step = ['read' | 'edit' | 'bash', string, { lines?: number; kind?: CmdKind; fail?: boolean }?];
+type Step = ['read' | 'edit' | 'bash', string, { lines?: number; kind?: CmdKind; fail?: boolean; file?: string }?];
 
 function act(state: GameState, [category, module, extra]: Step): GameState {
   return step(state, {
@@ -33,6 +33,7 @@ function act(state: GameState, [category, module, extra]: Step): GameState {
     module,
     project: 'my-app',
     lines: extra?.lines,
+    fileName: extra?.file ?? (category === 'edit' ? 'index.ts' : undefined),
     cmdKind: category === 'bash' ? extra?.kind ?? 'other' : undefined,
     failed: extra?.fail,
     exitCode: extra?.fail ? 1 : undefined,
@@ -62,8 +63,8 @@ function playState(): GameState {
   state = quest(state, 12, [['read', 'src/auth'], ['edit', 'src/auth', { lines: 3 }]]);
   state = quest(state, 160, [
     ['read', 'src/auth'], ['read', 'src/auth'], ['read', 'src/db'],
-    ['edit', 'src/auth', { lines: 42 }], ['bash', 'src/auth', { kind: 'test', fail: true }],
-    ['edit', 'src/auth', { lines: 6 }], ['bash', 'src/auth', { kind: 'test', fail: true }],
+    ['edit', 'src/auth', { lines: 42, file: 'session.ts' }], ['bash', 'src/auth', { kind: 'test', fail: true }],
+    ['edit', 'src/auth', { lines: 6, file: 'login.ts' }], ['bash', 'src/auth', { kind: 'test', fail: true }],
     ['edit', 'src/auth', { lines: 4 }], ['bash', 'src/auth', { kind: 'test' }],
   ]);
   state = quest(state, 60, [['read', 'src/api'], ['edit', 'src/api', { lines: 120 }], ['bash', 'src/api', { kind: 'build' }]]);

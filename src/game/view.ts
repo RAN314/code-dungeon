@@ -67,7 +67,7 @@ export interface ViewModel {
       xp: number;
     };
   };
-  log: { id: number; ts?: number; text: string; kind: string }[];
+  log: { id: number; ts?: number; text: string; kind: string; detail?: string[] }[];
   rules: { charsPerInspiration: number; shieldCost: number };
 }
 
@@ -171,7 +171,7 @@ export function buildView(state: GameState): ViewModel {
             : null,
         }
       : null,
-    log: state.log.slice(-40).reverse().map((entry) => ({ id: entry.id, ts: entry.ts, text: entry.text, kind: entry.kind })),
+    log: state.log.slice(-40).reverse().map((entry) => ({ id: entry.id, ts: entry.ts, text: entry.text, kind: entry.kind, detail: entry.detail })),
     rules: { charsPerInspiration: CHARS_PER_INSPIRATION, shieldCost: INSPIRATION_FOR_SHIELD },
   };
 }

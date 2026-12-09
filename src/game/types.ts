@@ -96,6 +96,10 @@ export interface Quest {
   waited: boolean;
   hpLost: number;
   xp: number;
+  // 明细：改过的文件 → 行数，看过的模块 → 次数，命令类型 → 通过/失败次数
+  edits: Record<string, number>;
+  reads: Record<string, number>;
+  cmds: Record<string, { ok: number; fail: number }>;
 }
 
 export interface QuestSummary {
@@ -120,6 +124,8 @@ export interface LogEntry {
   ts: number;
   text: string;
   kind: 'combat' | 'explore' | 'rest' | 'meta';
+  // 委托小结行附带的明细，侧栏展开时显示
+  detail?: string[];
 }
 
 export interface GameState {
@@ -153,6 +159,7 @@ export type GameEvent =
       writes?: boolean;
       cmdKind?: CmdKind;
       lines?: number;
+      fileName?: string;
       failed?: boolean;
       exitCode?: number;
       durationMs?: number;

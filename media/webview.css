@@ -722,3 +722,36 @@ h3 {
   font-weight: normal;
   color: var(--dim);
 }
+
+/* ---------- 委托明细 ---------- */
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 0 0 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+}
+
+.detail-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 6px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.detail-row .icon {
+  text-align: center;
+}
+
+.detail-row .main {
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-row.bad .main {
+  color: var(--bad);
+}

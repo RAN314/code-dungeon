@@ -418,6 +418,19 @@
     return row;
   }
 
+  // 委托明细：改了哪些文件、看了哪些模块、跑了哪些命令
+  function detailBlock(lines) {
+    const box = el('div', 'detail');
+    lines.forEach((line) => {
+      const icon = /^(改|edit) /.test(line) ? '⚔' : /^(看|read) /.test(line) ? '◉' : /^(同伴|\d+ allies)/.test(line) ? '+' : '❯';
+      const row = el('div', 'detail-row' + (/失败|failed/.test(line) ? ' bad' : ''));
+      row.title = line;
+      row.append(el('span', 'icon', icon), el('span', 'main', line.replace(/^(改|看|edit|read) /, '')));
+      box.append(row);
+    });
+    return box;
+  }
+
   const MAX_GROUPS = 8;
   const openTurns = new Set();
 
@@ -459,9 +472,10 @@
         box.append(wrap);
         return;
       }
-      // 没有事件的委托只有一行小结；有事件的只展开最近一个，更早的点开看
+      // 没有事件也没有明细的委托只有一行小结；其余的只展开最近一个，更早的点开看
       const id = group.header.id;
-      if (!group.items.length) {
+      const detail = group.header.detail || [];
+      if (!group.items.length && !detail.length) {
         const wrap = el('div', 'turn');
         wrap.append(headerRow(group.header));
         box.append(wrap);
@@ -481,6 +495,7 @@
       summary.append(headerRow(group.header));
       wrap.append(summary);
       group.items.slice().reverse().forEach((item) => wrap.append(entryRow(item)));
+      if (detail.length) wrap.append(detailBlock(detail));
       box.append(wrap);
     });
     if (groups.length > MAX_GROUPS) {

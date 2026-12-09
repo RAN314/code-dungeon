@@ -19,6 +19,7 @@ export interface HookRecord {
   sparse?: boolean;
   cmdKind?: string;
   lines?: number;
+  fileName?: string;
   exitCode?: number;
   durationMs?: number;
 }
@@ -77,6 +78,7 @@ export function mapHookRecord(record: HookRecord, workspace?: string): GameEvent
         writes: writes || undefined,
         cmdKind: category === 'bash' ? cmdKindOf(record.cmdKind) ?? 'other' : undefined,
         lines: typeof record.lines === 'number' ? record.lines : undefined,
+        fileName: typeof record.fileName === 'string' ? record.fileName : undefined,
         failed: event === 'PostToolUseFailure' || undefined,
         exitCode: record.exitCode,
         durationMs: record.durationMs,

@@ -70,6 +70,23 @@ test('a quest: tools add up quietly and Stop writes one summary', () => {
   assert.equal(statusLabel(state), '休息中');
 });
 
+test('each quest keeps a detail of files edited, modules read, and commands run', () => {
+  const state = run([
+    { kind: 'prompt', source: 'claude', length: 86 },
+    { kind: 'tool', source: 'claude', category: 'read', module: 'src/auth' },
+    { kind: 'tool', source: 'claude', category: 'read', module: 'src/auth' },
+    { kind: 'tool', source: 'claude', category: 'read', module: 'src/db' },
+    { kind: 'tool', source: 'claude', category: 'edit', module: 'src/auth', fileName: 'login.ts', lines: 12 },
+    { kind: 'tool', source: 'claude', category: 'edit', module: 'src/auth', fileName: 'login.ts', lines: 3 },
+    { kind: 'tool', source: 'claude', category: 'bash', cmdKind: 'test', failed: true },
+    { kind: 'tool', source: 'claude', category: 'bash', cmdKind: 'test' },
+    { kind: 'tool', source: 'claude', category: 'bash', cmdKind: 'git' },
+    { kind: 'stop', source: 'claude' },
+  ]);
+  const summary = state.log.find((entry) => entry.text.startsWith('委托'));
+  assert.deepEqual(summary?.detail, ['改 src/auth/login.ts +15 行', '看 src/auth ×2 · src/db', '测试 通过 1 · 失败 1', 'git 通过 1']);
+});
+
 test('chat-only turns are logged as asking around, not as quests', () => {
   const state = run([{ kind: 'prompt', source: 'claude', length: 30 }, { kind: 'stop', source: 'claude' }]);
   assert.equal(state.log.some((entry) => entry.text.startsWith('委托')), false);
