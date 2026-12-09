@@ -330,7 +330,8 @@
   // 旧版本写的「回合结算」「Git 提交」也要认，否则旧日志会全挤进一组
   const HEADER = /^(委托|quest|回合结算|turn) · /;
   const LEGACY_HEADER = /^(回合结算|turn) · /;
-  const BOUNDARY = /^(建卡|create|角色已清除|character cleared|回城交付|delivered|Git 提交|git commit)/;
+  const BOUNDARY = /^(建卡|create|角色已清除|character cleared|回城交付|delivered|Git 提交|git commit|打听消息|asked around)/;
+  const CHAT = /^(打听消息|asked around)/;
   const QUIET = /(SessionStart|SessionEnd)/;
   const GRADES = { 顺利: 'smooth', smooth: 'smooth', 苦战: 'hard', 'hard-won': 'hard', 未完成: 'unfinished', unfinished: 'unfinished' };
 
@@ -361,7 +362,15 @@
     // 有委托在进行时，还没写小结的事件属于它；否则只是零散的记录
     if (pending.length && live) groups.push({ header: null, live: true, items: pending });
     else flush();
-    return groups.reverse();
+    // 连续几轮只聊天的回合合成一组
+    const merged = [];
+    groups.forEach((group) => {
+      const chat = !group.header && !group.live && group.items.length === 1 && CHAT.test(group.items[0].text);
+      const prev = merged[merged.length - 1];
+      if (chat && prev && prev.chat) prev.items.push(group.items[0]);
+      else merged.push(chat ? { header: null, chat: true, items: [group.items[0]] } : group);
+    });
+    return merged.reverse();
   }
 
   // 委托小结行：「委托 · 规模 · 评级 · 地点 · …」
@@ -394,6 +403,7 @@
     [/^(升级|level)/, '▲', 'gold'],
     [/^(回城交付|delivered)/, '◆', 'gold'],
     [/^(建卡|create)/, '✎', ''],
+    [/^(打听消息|asked around)/, '…', 'quiet'],
   ];
 
   function entryRow(entry) {
@@ -429,6 +439,16 @@
         head.append(el('span', 'time', clock(group.items[group.items.length - 1].ts)), el('span', 'turn-area', zh ? '进行中' : 'in progress'));
         wrap.append(head);
         group.items.slice().reverse().forEach((item) => wrap.append(entryRow(item)));
+        box.append(wrap);
+        return;
+      }
+      if (group.chat && group.items.length > 1) {
+        const latest = group.items[group.items.length - 1];
+        const wrap = el('div', 'single');
+        wrap.append(el('span', 'time', clock(latest.ts)));
+        const row = entryRow({ ...latest, text: (zh ? '打听消息 ×' : 'asked around ×') + group.items.length });
+        row.title = group.items.map((item) => clock(item.ts) + ' ' + item.text).join('\n');
+        wrap.append(row);
         box.append(wrap);
         return;
       }

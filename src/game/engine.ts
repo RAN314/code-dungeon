@@ -115,10 +115,14 @@ function apply(state: GameState, event: GameEvent, rng: Rng): void {
       pushLog(state, 'meta', zh ? '同伴归来 · 子代理完成' : 'an ally returns · subagent done');
       return;
     }
-    case 'stop':
-      delete state.waiting[sessionOf(event)];
-      finishQuest(state, sessionOf(event), rng);
+    case 'stop': {
+      const session = sessionOf(event);
+      delete state.waiting[session];
+      // Stop 的时间就是委托结束的时间，只聊天的回合靠它算时长
+      if (state.quests[session]) state.quests[session].lastTs = Date.now();
+      finishQuest(state, session, rng);
       return;
+    }
     case 'session-start':
       if (state.hero) pushLog(state, 'meta', `${label(event.source)} SessionStart`);
       return;
@@ -316,7 +320,15 @@ function finishQuest(state: GameState, session: string, _rng: Rng): void {
   const hero = state.hero;
   const quest = state.quests[session];
   delete state.quests[session];
-  if (!hero || !quest || quest.scouts + quest.strikes + quest.commands === 0) return;
+  if (!hero || !quest) return;
+  if (quest.scouts + quest.strikes + quest.commands === 0) {
+    // 只聊天、没用任何工具：记一行「打听消息」，不算委托、不给经验
+    const seconds = Math.max(1, Math.round((quest.lastTs - quest.startTs) / 1000));
+    const zh = state.lang === 'zh';
+    const span = seconds < 60 ? `${seconds} ${zh ? '秒' : 's'}` : `${Math.round(seconds / 60)} ${zh ? '分钟' : 'min'}`;
+    pushLog(state, 'meta', zh ? `打听消息 · ${span}` : `asked around · ${span}`);
+    return;
+  }
   const zh = state.lang === 'zh';
   const left = state.foes.filter((foe) => foe.since >= quest.startTs || foe.area === quest.area).length;
   const grade: QuestGrade = left > 0 && quest.fails > 0 ? 'unfinished' : quest.fails > 0 ? 'hard' : 'smooth';

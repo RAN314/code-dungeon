@@ -69,6 +69,8 @@ function playState(): GameState {
   state = quest(state, 60, [['read', 'src/api'], ['edit', 'src/api', { lines: 120 }], ['bash', 'src/api', { kind: 'build' }]]);
   state = step(state, { kind: 'commit', hash: 'a1b2c3d4e5', message: '修复登录超时' });
   state = quest(state, 80, [['read', 'hooks'], ['edit', 'hooks', { lines: 18 }], ['bash', 'hooks', { kind: 'lint', fail: true }]]);
+  state = quest(state, 30, []);
+  state = quest(state, 15, []);
   return spread(state);
 }
 

@@ -70,10 +70,12 @@ test('a quest: tools add up quietly and Stop writes one summary', () => {
   assert.equal(statusLabel(state), '休息中');
 });
 
-test('chat-only turns leave no quest behind', () => {
+test('chat-only turns are logged as asking around, not as quests', () => {
   const state = run([{ kind: 'prompt', source: 'claude', length: 30 }, { kind: 'stop', source: 'claude' }]);
   assert.equal(state.log.some((entry) => entry.text.startsWith('委托')), false);
+  assert.match(log(state), /打听消息 · \d+ 秒/);
   assert.equal(state.lastQuest, null);
+  assert.equal(state.hero?.xp, 0);
 });
 
 test('a failing command spawns a foe; the next passing run of the same kind defeats it', () => {
