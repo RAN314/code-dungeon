@@ -134,6 +134,8 @@ export function normalizeSave(raw: GameState | undefined, lang: Lang): GameState
     project: raw.project ?? '',
     lastQuest: raw.lastQuest ?? null,
     foes: Array.isArray(raw.foes) ? raw.foes : [],
+    campaign: isRecord(raw.campaign) && Array.isArray(raw.campaign.entries) ? raw.campaign : null,
+    today: isRecord(raw.today) && typeof raw.today.date === 'string' ? raw.today : null,
     sync: raw.sync && typeof raw.sync.eventsOffset === 'number' ? { eventsOffset: raw.sync.eventsOffset, gitSeen: isRecord(raw.sync.gitSeen) ? raw.sync.gitSeen : {} } : undefined,
   };
 }

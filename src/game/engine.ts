@@ -5,7 +5,7 @@ import { ELITE_AFTER, SIZE_XP, foeName, questSize, sizeName } from './foes';
 import { armorClass, buildHero, grantXp } from './hero';
 import { pushLog } from './log';
 import { raceName } from './races';
-import type { CmdKind, GameEvent, GameState, Lang, Quest, QuestGrade, Rng, Status } from './types';
+import type { Campaign, CampaignGrade, CmdKind, DayStats, GameEvent, GameState, Lang, Quest, QuestGrade, Rng, Status } from './types';
 
 export const CHARS_PER_INSPIRATION = 36;
 // 怪物出现时花这么多灵感挡下它的第一击
@@ -18,7 +18,7 @@ export const STALE_MS = 30 * 60 * 1000;
 const QUIET_KINDS: CmdKind[] = ['other'];
 
 export function emptyState(lang: Lang = 'zh'): GameState {
-  return { v: 1, lang, hero: null, log: [], logSeq: 0, waiting: {}, quests: {}, area: '', project: '', lastQuest: null, foes: [] };
+  return { v: 1, lang, hero: null, log: [], logSeq: 0, waiting: {}, quests: {}, area: '', project: '', lastQuest: null, foes: [], campaign: null, today: null };
 }
 
 export function noteProject(state: GameState, name?: string): void {
@@ -67,6 +67,7 @@ function sessionOf(event: GameEvent): string {
 function apply(state: GameState, event: GameEvent, rng: Rng): void {
   const zh = state.lang === 'zh';
   pruneStale(state, rng);
+  rollDay(state);
   switch (event.kind) {
     case 'lang':
       state.lang = event.lang;
@@ -78,6 +79,7 @@ function apply(state: GameState, event: GameEvent, rng: Rng): void {
       state.area = '';
       state.lastQuest = null;
       state.foes = [];
+      state.campaign = null;
       pushLog(
         state,
         'meta',
@@ -93,6 +95,7 @@ function apply(state: GameState, event: GameEvent, rng: Rng): void {
       state.area = '';
       state.lastQuest = null;
       state.foes = [];
+      state.campaign = null;
       pushLog(state, 'meta', zh ? '角色已清除' : 'character cleared');
       return;
     case 'typing':
@@ -341,6 +344,10 @@ function commandPassed(state: GameState, quest: Quest, kind: CmdKind): void {
     zh ? `击败 ${foeName(kind, foe.elite, 'zh')} · 失败 ${foe.fails} 次后修好 · 经验 +${xp}` : `defeated ${foeName(kind, foe.elite, 'en')} · fixed after ${foe.fails} failures · XP +${xp}`,
   );
   giveXp(state, xp, quest);
+  const today = state.today;
+  if (today && (!today.hardest || foe.fails > today.hardest.fails)) {
+    today.hardest = { name: foeName(kind, foe.elite, state.lang), area: foe.area, fails: foe.fails };
+  }
 }
 
 function takeHit(state: GameState, quest: Quest, amount: number, by: string): number {
@@ -424,6 +431,99 @@ function finishQuest(state: GameState, session: string, _rng: Rng): void {
     hpLost: quest.hpLost,
     xp: quest.xp,
   };
+  joinCampaign(state, quest, grade);
+}
+
+// 委托结束就记进当前战役；没有战役就开一场
+function joinCampaign(state: GameState, quest: Quest, grade: QuestGrade): void {
+  const now = Date.now();
+  const campaign = (state.campaign = state.campaign ?? { startTs: quest.startTs, lastTs: now, quests: 0, hard: 0, unfinished: 0, slain: 0, fails: 0, lines: 0, xp: 0, areas: {}, entries: [] });
+  campaign.lastTs = now;
+  campaign.quests += 1;
+  if (grade === 'hard') campaign.hard += 1;
+  if (grade === 'unfinished') campaign.unfinished += 1;
+  campaign.slain += quest.slain;
+  campaign.fails += quest.fails;
+  campaign.lines += quest.lines;
+  campaign.xp += quest.xp;
+  if (quest.area) campaign.areas[quest.area] = (campaign.areas[quest.area] ?? 0) + 1;
+  campaign.entries.push({ ts: now, area: quest.area, grade, xp: quest.xp });
+  if (campaign.entries.length > 40) campaign.entries.splice(0, campaign.entries.length - 40);
+  if (state.today) {
+    state.today.quests += 1;
+    state.today.slain += quest.slain;
+    state.today.fails += quest.fails;
+    state.today.lines += quest.lines;
+  }
+}
+
+export function campaignGrade(campaign: Campaign, endTs: number): CampaignGrade {
+  const span = endTs - campaign.startTs;
+  if (campaign.fails >= 3 || campaign.hard >= 2) return 'siege';
+  if (span > 2 * 3600_000 || campaign.quests >= 8) return 'expedition';
+  if (span <= 30 * 60_000 && campaign.fails === 0) return 'blitz';
+  return 'steady';
+}
+
+export function campaignGradeName(grade: CampaignGrade, lang: Lang): string {
+  const names: Record<CampaignGrade, [string, string]> = {
+    blitz: ['速战', 'blitz'],
+    steady: ['稳进', 'steady'],
+    siege: ['鏖战', 'siege'],
+    expedition: ['远征', 'expedition'],
+  };
+  return lang === 'zh' ? names[grade][0] : names[grade][1];
+}
+
+function duration(ms: number, lang: Lang): string {
+  const minutes = Math.max(1, Math.round(ms / 60000));
+  if (minutes < 60) return lang === 'zh' ? `${minutes} 分钟` : `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (lang === 'zh') return rest ? `${hours} 小时 ${rest} 分` : `${hours} 小时`;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+function clockOf(ts: number): string {
+  const date = new Date(ts);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+// 一天从凌晨 4 点算起，熬夜到两三点还算前一天
+export const DAY_STARTS_AT = 4;
+
+export function dayKey(ts: number): string {
+  const date = new Date(ts - DAY_STARTS_AT * 3600_000);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function blankDay(date: string): DayStats {
+  return { date, quests: 0, campaigns: 0, slain: 0, fails: 0, lines: 0, xp: 0, hardest: null };
+}
+
+// 换日了：把昨天写成一条章节战报，再开新的一天
+function rollDay(state: GameState): void {
+  if (!state.hero) return;
+  const key = dayKey(Date.now());
+  const day = state.today;
+  if (!day) {
+    state.today = blankDay(key);
+    return;
+  }
+  if (day.date === key) return;
+  state.today = blankDay(key);
+  if (!day.quests && !day.campaigns && !day.xp) return;
+  const zh = state.lang === 'zh';
+  const [, month, date] = day.date.split('-').map(Number);
+  const bits = [zh ? `章节 · ${month}月${date}日` : `chapter · ${month}/${date}`, `${zh ? '委托' : 'quests'} ${day.quests}`];
+  if (day.campaigns) bits.push(`${zh ? '战役' : 'campaigns'} ${day.campaigns}`);
+  if (day.slain) bits.push(`${zh ? '击败' : 'slain'} ${day.slain}`);
+  if (day.lines) bits.push(zh ? `改 ${day.lines} 行` : `${day.lines} lines`);
+  bits.push(zh ? `经验 +${day.xp}` : `XP +${day.xp}`);
+  const detail = day.hardest
+    ? [zh ? `最艰难：${day.hardest.area ? `${day.hardest.area} 的` : ''}${day.hardest.name}，失败 ${day.hardest.fails} 次` : `toughest: ${day.hardest.name}${day.hardest.area ? ` in ${day.hardest.area}` : ''}, ${day.hardest.fails} failures`]
+    : [];
+  pushLog(state, 'meta', bits.join(' · '), detail);
 }
 
 export function gradeName(grade: QuestGrade, lang: Lang): string {
@@ -448,6 +548,7 @@ function giveXp(state: GameState, amount: number, quest?: Quest): void {
   const hero = state.hero;
   if (!hero || amount <= 0) return;
   if (quest) quest.xp += amount;
+  if (state.today) state.today.xp += amount;
   const levels = grantXp(hero, amount);
   for (const level of levels) {
     const ability = CLASSES[hero.classId].primary;
@@ -463,18 +564,36 @@ function giveXp(state: GameState, amount: number, quest?: Quest): void {
 }
 
 // Git 提交：回城交付，领经验并在城里睡一觉回满血
+// Git 提交：回城交付，领经验并在城里睡一觉回满血。有进行中的战役就一并结算。
 function onCommit(state: GameState, hash: string, message: string): void {
   const hero = state.hero;
   if (!hero) return;
-  const xp = 25 + 5 * hero.level;
   const zh = state.lang === 'zh';
+  const campaign = state.campaign;
+  state.campaign = null;
   hero.hp = hero.maxHp;
-  pushLog(
-    state,
-    'meta',
-    zh ? `回城交付 ${hash.slice(0, 7)} · ${clip(message, 42)} · HP 回满 · 经验 +${xp}` : `delivered ${hash.slice(0, 7)} · ${clip(message, 42)} · full HP · XP +${xp}`,
-  );
+  let xp = 25 + 5 * hero.level;
+  const delivered = zh ? `回城交付 ${hash.slice(0, 7)} · ${clip(message, 42)}` : `delivered ${hash.slice(0, 7)} · ${clip(message, 42)}`;
+  if (!campaign || !campaign.quests) {
+    pushLog(state, 'meta', `${delivered} · ${zh ? 'HP 回满' : 'full HP'} · ${zh ? '经验' : 'XP'} +${xp}`);
+    giveXp(state, xp);
+    return;
+  }
+  xp += Math.min(100, campaign.quests * 5 + campaign.slain * 10);
+  const now = Date.now();
+  const grade = campaignGrade(campaign, now);
+  const areas = Object.entries(campaign.areas).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([area]) => area);
+  const bits = [zh ? '战役' : 'campaign', campaignGradeName(grade, state.lang), zh ? `${campaign.quests} 个委托` : `${campaign.quests} quests`];
+  if (campaign.slain) bits.push(`${zh ? '击败' : 'slain'} ${campaign.slain}`);
+  if (campaign.fails) bits.push(`${zh ? '失败' : 'fail'} ${campaign.fails}`);
+  bits.push(duration(now - campaign.startTs, state.lang));
+  if (areas.length) bits.push(areas.join(zh ? '、' : ', '));
+  bits.push(delivered, `${zh ? '经验' : 'XP'} +${xp}`);
+  const detail = campaign.entries.slice(-12).map((entry) => `${clockOf(entry.ts)} ${entry.area || '—'} ${gradeName(entry.grade, state.lang)} +${entry.xp}`);
+  if (campaign.entries.length > 12) detail.unshift(zh ? `之前还有 ${campaign.quests - 12} 个委托` : `${campaign.quests - 12} earlier quests`);
+  pushLog(state, 'meta', bits.join(' · '), detail);
   giveXp(state, xp);
+  if (state.today) state.today.campaigns += 1;
 }
 
 function label(source: string): string {

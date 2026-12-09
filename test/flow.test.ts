@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import test from 'node:test';
 import { commandWrites, moduleFromCommand, moduleFromPath, projectName } from '../src/game/dungeon';
 import { abilityMod, proficiencyBonus } from '../src/game/dice';
-import { STALE_MS, emptyState, promptInspiration, reduce, statusLabel } from '../src/game/engine';
+import { STALE_MS, campaignGrade, dayKey, emptyState, promptInspiration, reduce, statusLabel } from '../src/game/engine';
 import { buildHero, computeMaxHp, grantXp } from '../src/game/hero';
 import { claudeEvents, hasOurHooks, mergeHookFile, removeOurHooks } from '../src/game/hooksConfig';
 import { mapHookRecord, toolCategory } from '../src/game/mappers';
@@ -313,3 +313,66 @@ test('removing our hooks keeps other hooks and settings intact', () => {
   assert.deepEqual(cleaned, { model: 'x', hooks: { Stop: [{ hooks: [foreign] }] } });
   assert.deepEqual(removeOurHooks(mergeHookFile({}, claudeEvents('/tmp/hook.js'))), {});
 });
+
+test('quests between commits form a campaign that the commit settles', () => {
+  const fail: GameEvent = { kind: 'tool', source: 'claude', category: 'bash', module: 'src/auth', cmdKind: 'test', failed: true };
+  const pass: GameEvent = { kind: 'tool', source: 'claude', category: 'bash', module: 'src/auth', cmdKind: 'test' };
+  let state = run([
+    { kind: 'prompt', source: 'claude', length: 30 },
+    { kind: 'tool', source: 'claude', category: 'edit', module: 'src/auth', lines: 10 },
+    { kind: 'stop', source: 'claude' },
+    { kind: 'prompt', source: 'claude', length: 30 },
+    fail,
+    pass,
+    { kind: 'stop', source: 'claude' },
+  ]);
+  assert.equal(state.campaign?.quests, 2);
+  assert.equal(state.campaign?.hard, 1);
+  const level = state.hero!.level;
+  state = reduce(state, { kind: 'commit', hash: 'abcdef123456', message: 'fix auth' }, rng);
+  const entry = state.log[state.log.length - 1].text.startsWith('战役') ? state.log[state.log.length - 1] : state.log.find((item) => item.text.startsWith('战役'));
+  assert.match(entry?.text ?? '', /^战役 · 稳进 · 2 个委托 · 击败 1 · 失败 1 · 1 分钟 · src\/auth · 回城交付 abcdef1 · fix auth · 经验 \+/);
+  assert.equal(entry?.detail?.length, 2);
+  assert.match(entry?.detail?.[1] ?? '', /src\/auth 苦战/);
+  assert.equal(entry?.text.includes(`经验 +${25 + 5 * level + 20}`), true);
+  assert.equal(state.campaign, null);
+  assert.equal(state.today?.campaigns, 1);
+  // 没有委托时提交还是普通的回城交付
+  state = reduce(state, { kind: 'commit', hash: 'bbbbbbb', message: 'docs' }, rng);
+  assert.match(log(state), /回城交付 bbbbbbb · docs · HP 回满/);
+});
+
+test('campaign grades follow failures, length, and pace', () => {
+  const base = { startTs: 0, lastTs: 0, quests: 1, hard: 0, unfinished: 0, slain: 0, fails: 0, lines: 0, xp: 0, areas: {}, entries: [] };
+  assert.equal(campaignGrade(base, 10 * 60_000), 'blitz');
+  assert.equal(campaignGrade({ ...base, fails: 1 }, 10 * 60_000), 'steady');
+  assert.equal(campaignGrade({ ...base, fails: 3 }, 10 * 60_000), 'siege');
+  assert.equal(campaignGrade({ ...base, hard: 2 }, 10 * 60_000), 'siege');
+  assert.equal(campaignGrade(base, 3 * 3600_000), 'expedition');
+  assert.equal(campaignGrade({ ...base, quests: 8 }, 10 * 60_000), 'expedition');
+});
+
+test('a new day writes yesterday as a chapter with its toughest fight', () => {
+  let state = run([{ kind: 'prompt', source: 'claude', length: 30 }, { kind: 'tool', source: 'claude', category: 'read', module: 'src/a' }, { kind: 'stop', source: 'claude' }]);
+  assert.equal(state.today?.date, dayKey(Date.now()));
+  assert.equal(state.today?.quests, 1);
+  state.today = { date: '2026-01-05', quests: 6, campaigns: 2, slain: 3, fails: 5, lines: 340, xp: 120, hardest: { name: '测试魔像', area: 'src/auth', fails: 4 } };
+  state = reduce(state, { kind: 'prompt', source: 'claude', length: 30 }, rng);
+  const chapter = state.log.find((entry) => entry.text.startsWith('章节'));
+  assert.equal(chapter?.text, '章节 · 1月5日 · 委托 6 · 战役 2 · 击败 3 · 改 340 行 · 经验 +120');
+  assert.deepEqual(chapter?.detail, ['最艰难：src/auth 的测试魔像，失败 4 次']);
+  assert.equal(state.today?.date, dayKey(Date.now()));
+  assert.equal(state.today?.quests, 0);
+  // 什么都没做的一天不写章节
+  state.today = { date: '2026-01-06', quests: 0, campaigns: 0, slain: 0, fails: 0, lines: 0, xp: 0, hardest: null };
+  state = reduce(state, { kind: 'stop', source: 'claude' }, rng);
+  assert.equal(state.log.filter((entry) => entry.text.startsWith('章节')).length, 1);
+});
+
+test('the day starts at 4 a.m.', () => {
+  const late = new Date(2026, 0, 6, 2, 30).getTime();
+  const morning = new Date(2026, 0, 6, 9, 0).getTime();
+  assert.equal(dayKey(late), '2026-01-05');
+  assert.equal(dayKey(morning), '2026-01-06');
+});
+

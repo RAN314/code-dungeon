@@ -4,7 +4,7 @@ import { abilityLabel, abilityMod, fmtMod, xpToNext } from './dice';
 import { heroTitle, sheetLine } from './hero';
 import { foeName, sizeName } from './foes';
 import { RACE_ORDER, RACES, raceName } from './races';
-import { CHARS_PER_INSPIRATION, INSPIRATION_FOR_SHIELD, gradeName, heroStatus, statusLabel } from './engine';
+import { CHARS_PER_INSPIRATION, INSPIRATION_FOR_SHIELD, dayKey, gradeName, heroStatus, statusLabel } from './engine';
 import type { GameState, QuestGrade } from './types';
 
 export interface Card {
@@ -54,6 +54,9 @@ export interface ViewModel {
       others: number;
     };
     foes: { name: string; area: string; fails: number; elite: boolean }[];
+    // 提交前攒下的委托；提交时结算
+    campaign: null | { quests: number; minutes: number; slain: number; fails: number; areas: string[] };
+    today: null | { quests: number; campaigns: number; slain: number; lines: number; xp: number };
     lastQuest: null | {
       size: string;
       grade: QuestGrade;
@@ -154,6 +157,17 @@ export function buildView(state: GameState): ViewModel {
           shieldReady: hero.inspiration >= INSPIRATION_FOR_SHIELD,
           area: state.area,
           quest: currentQuest(state),
+          campaign: state.campaign
+            ? {
+                quests: state.campaign.quests,
+                minutes: Math.max(1, Math.round((Date.now() - state.campaign.startTs) / 60000)),
+                slain: state.campaign.slain,
+                fails: state.campaign.fails,
+                areas: Object.entries(state.campaign.areas).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([area]) => area),
+              }
+            : null,
+          // 还没换日的统计才算今天的
+          today: state.today && state.today.date === dayKey(Date.now()) ? { quests: state.today.quests, campaigns: state.today.campaigns, slain: state.today.slain, lines: state.today.lines, xp: state.today.xp } : null,
           foes: state.foes.map((foe) => ({ name: foeName(foe.kind, foe.elite, lang), area: foe.area, fails: foe.fails, elite: foe.elite })),
           lastQuest: state.lastQuest
             ? {

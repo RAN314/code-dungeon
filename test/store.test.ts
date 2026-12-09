@@ -76,3 +76,18 @@ test('events: half-written lines wait, and two windows never process the same ev
   new SaveStore(dir).transact('zh', fresh, apply);
   assert.equal(store.read('zh')?.log.filter((entry) => entry.text.startsWith('委托')).length, 1);
 });
+
+test('store keeps the campaign and today across reads', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cd-store-'));
+  const store = new SaveStore(dir);
+  store.transact('zh', fresh, (s) => {
+    let next = reduce(s, { kind: 'create', name: '旅者', raceId: 'human', classId: 'fighter' });
+    next = reduce(next, { kind: 'prompt', source: 'claude', length: 30 });
+    next = reduce(next, { kind: 'tool', source: 'claude', category: 'read', module: 'src/a' });
+    return reduce(next, { kind: 'stop', source: 'claude' });
+  });
+  const saved = store.read('zh');
+  assert.equal(saved?.campaign?.quests, 1);
+  assert.equal(saved?.today?.quests, 1);
+});
+

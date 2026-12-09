@@ -316,9 +316,38 @@
     return bar;
   }
 
+  // 战役进行中和今日统计：瞄一眼知道这一阵子干了多少
+  function campaignBlock(vm) {
+    const { campaign, today } = vm.hero;
+    if (!campaign && !(today && (today.quests || today.xp))) return null;
+    const zh = vm.lang === 'zh';
+    const box = el('section', 'block campaign');
+    if (campaign) {
+      const row = el('div', 'camp-row');
+      const bits = [zh ? `${campaign.quests} 个委托` : `${campaign.quests} quests`, zh ? `${campaign.minutes} 分钟` : `${campaign.minutes} min`];
+      if (campaign.slain) bits.push(zh ? `击败 ${campaign.slain}` : `${campaign.slain} slain`);
+      if (campaign.fails) bits.push(zh ? `失败 ${campaign.fails}` : `${campaign.fails} fails`);
+      row.append(el('span', 'camp-label', zh ? '战役' : 'Campaign'), el('span', 'camp-main', bits.join(' · ')), el('span', 'camp-note', zh ? '提交后结算' : 'settles on commit'));
+      row.title = campaign.areas.join(zh ? '、' : ', ');
+      box.append(row);
+    }
+    if (today && (today.quests || today.xp)) {
+      const row = el('div', 'camp-row');
+      const bits = [zh ? `委托 ${today.quests}` : `${today.quests} quests`];
+      if (today.campaigns) bits.push(zh ? `战役 ${today.campaigns}` : `${today.campaigns} campaigns`);
+      if (today.slain) bits.push(zh ? `击败 ${today.slain}` : `${today.slain} slain`);
+      if (today.lines) bits.push(zh ? `改 ${today.lines} 行` : `${today.lines} lines`);
+      row.append(el('span', 'camp-label', zh ? '今日' : 'Today'), el('span', 'camp-main', bits.join(' · ')), el('span', 'xp', '+' + today.xp));
+      box.append(row);
+    }
+    return box;
+  }
+
   function renderPlay(vm) {
     const root = el('div', 'page play');
     root.append(topBar(vm), heroHead(vm), questCard(vm));
+    const camp = campaignBlock(vm);
+    if (camp) root.append(camp);
     const foes = foesBlock(vm);
     if (foes) root.append(foes);
     root.append(logBlock(vm), statsBlock(vm), footer(vm));
@@ -330,7 +359,9 @@
   // 旧版本写的「回合结算」「Git 提交」也要认，否则旧日志会全挤进一组
   const HEADER = /^(委托|quest|回合结算|turn) · /;
   const LEGACY_HEADER = /^(回合结算|turn) · /;
-  const BOUNDARY = /^(建卡|create|角色已清除|character cleared|回城交付|delivered|Git 提交|git commit|打听消息|asked around)/;
+  const BOUNDARY = /^(建卡|create|角色已清除|character cleared|回城交付|delivered|Git 提交|git commit|打听消息|asked around|战役|campaign|章节|chapter)/;
+  const CAMPAIGN = /^(战役|campaign) · /;
+  const CHAPTER = /^(章节|chapter) · /;
   const CHAT = /^(打听消息|asked around)/;
   const QUIET = /(SessionStart|SessionEnd)/;
   const GRADES = { 顺利: 'smooth', smooth: 'smooth', 苦战: 'hard', 'hard-won': 'hard', 未完成: 'unfinished', unfinished: 'unfinished' };
@@ -418,6 +449,31 @@
     return row;
   }
 
+  // 战役结算和章节战报：醒目的一行，明细点开看
+  function bannerRow(entry, kind) {
+    const parts = entry.text.split(' · ');
+    const wrap = el(entry.detail && entry.detail.length ? 'details' : 'div', 'banner ' + kind);
+    const head = el(entry.detail && entry.detail.length ? 'summary' : 'div', 'banner-head');
+    const title = kind === 'chapter' ? parts[1] : parts[0];
+    const tag = kind === 'chapter' ? '' : parts[1];
+    const rest = parts.slice(2).filter((part) => !/^(经验|XP) \+/.test(part) && !/^(回城交付|delivered) /.test(part)).join(' · ');
+    head.append(el('span', 'time', clock(entry.ts)), el('span', 'banner-title', title));
+    if (tag) head.append(el('span', 'tag', tag));
+    head.append(el('span', 'banner-rest', rest), el('span', 'xp', '+' + xpOf(entry.text)));
+    head.title = entry.text;
+    wrap.append(head);
+    if (entry.detail && entry.detail.length) {
+      const list = el('div', 'detail');
+      entry.detail.forEach((line) => {
+        const row = el('div', 'detail-row');
+        row.append(el('span', 'icon', kind === 'chapter' ? '★' : '◆'), el('span', 'main', line));
+        list.append(row);
+      });
+      wrap.append(list);
+    }
+    return wrap;
+  }
+
   // 委托明细：改了哪些文件、看了哪些模块、跑了哪些命令
   function detailBlock(lines) {
     const box = el('div', 'detail');
@@ -453,6 +509,11 @@
         wrap.append(head);
         group.items.slice().reverse().forEach((item) => wrap.append(entryRow(item)));
         box.append(wrap);
+        return;
+      }
+      const only = !group.header && !group.live && group.items.length === 1 ? group.items[0] : null;
+      if (only && (CAMPAIGN.test(only.text) || CHAPTER.test(only.text))) {
+        box.append(bannerRow(only, CHAPTER.test(only.text) ? 'chapter' : 'campaign-banner'));
         return;
       }
       if (group.chat && group.items.length > 1) {

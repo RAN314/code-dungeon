@@ -119,6 +119,38 @@ export interface QuestSummary {
   xp: number;
 }
 
+// 两次提交之间的委托算一场战役，提交时结算
+export type CampaignGrade = 'blitz' | 'steady' | 'siege' | 'expedition';
+
+export interface Campaign {
+  startTs: number;
+  lastTs: number;
+  quests: number;
+  hard: number;
+  unfinished: number;
+  slain: number;
+  fails: number;
+  lines: number;
+  xp: number;
+  // 模块 → 委托数
+  areas: Record<string, number>;
+  // 每个委托一行：时间、地点、评级，结算时放进明细
+  entries: { ts: number; area: string; grade: QuestGrade; xp: number }[];
+}
+
+// 一天的统计；凌晨 4 点换日，换日时写一条章节战报
+export interface DayStats {
+  date: string;
+  quests: number;
+  campaigns: number;
+  slain: number;
+  fails: number;
+  lines: number;
+  xp: number;
+  // 当天失败次数最多的那只怪
+  hardest: { name: string; area: string; fails: number } | null;
+}
+
 export interface LogEntry {
   id: number;
   ts: number;
@@ -141,6 +173,8 @@ export interface GameState {
   project: string;
   lastQuest: QuestSummary | null;
   foes: Foe[];
+  campaign: Campaign | null;
+  today: DayStats | null;
   // 多个 VS Code 窗口共用一份存档时的进度：events.jsonl 读到的字节、每个仓库处理到的 reflog 时间
   sync?: { eventsOffset: number; gitSeen: Record<string, number> };
 }

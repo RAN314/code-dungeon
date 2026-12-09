@@ -60,6 +60,8 @@ function playState(): GameState {
   rng = seeded(7);
   let state = emptyState('zh');
   state = step(state, { kind: 'create', name: '旅者', raceId: 'halfOrc', classId: 'fighter' });
+  // 假装昨天干过活，第一个委托到来时会写出昨天的章节
+  state.today = { date: '2026-01-05', quests: 9, campaigns: 2, slain: 3, fails: 6, lines: 520, xp: 210, hardest: { name: '测试魔像', area: 'src/auth', fails: 4 } };
   state = quest(state, 12, [['read', 'src/auth'], ['edit', 'src/auth', { lines: 3 }]]);
   state = quest(state, 160, [
     ['read', 'src/auth'], ['read', 'src/auth'], ['read', 'src/db'],

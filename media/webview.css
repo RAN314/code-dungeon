@@ -755,3 +755,88 @@ h3 {
 .detail-row.bad .main {
   color: var(--bad);
 }
+
+/* ---------- 战役与章节 ---------- */
+
+.campaign {
+  gap: 2px;
+}
+
+.camp-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.camp-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dim);
+}
+
+.camp-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.camp-note {
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.banner {
+  margin: 4px 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+
+.banner > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.banner > summary::-webkit-details-marker {
+  display: none;
+}
+
+.banner-head {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.banner-title {
+  font-weight: 600;
+}
+
+.banner-rest {
+  font-size: 11px;
+  color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.banner.campaign-banner {
+  border-left: 3px solid var(--gold);
+  background: color-mix(in srgb, var(--gold) 10%, transparent);
+}
+
+.banner.campaign-banner .banner-title {
+  color: var(--gold);
+}
+
+.banner.chapter {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+}
+
+.banner.chapter .banner-title {
+  color: var(--accent);
+}
